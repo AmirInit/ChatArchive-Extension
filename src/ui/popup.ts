@@ -27,10 +27,22 @@ async function init() {
   );
   set("page", tab.title || provider.name);
   const quick = document.querySelector<HTMLButtonElement>("#quick")!;
+  const file = document.querySelector<HTMLOptionElement>("#fromExport")!;
+  if (
+    provider.id === "chatgpt" &&
+    /^\/(?:g\/[^/]+\/)?c\/[\w-]{1,160}\/?$/.test(new URL(tab.url!).pathname)
+  ) {
+    file.disabled = false;
+    file.hidden = false;
+  }
   quick.disabled = false;
   quick.onclick = async () => {
     quick.disabled = true;
-    await openWorkspace(tab.id);
+    const mode = document.querySelector<HTMLSelectElement>("#captureMode")!.value;
+    await openWorkspace(
+      tab.id,
+      mode === "file" || mode === "dom" || mode === "visible" ? mode : undefined
+    );
     window.close();
   };
   const shortcut = commands.find((c) => c.name === "quick-archive")?.shortcut;

@@ -1,3 +1,4 @@
+import { showReport } from "./report.ts";
 import { acquire } from "./recovery.ts";
 import {
   normalize,
@@ -6,7 +7,7 @@ import {
   sourceIdentity,
   type Conversation
 } from "../archive/model.ts";
-import { download } from "../archive/local.ts";
+import { download, details, heading as messageHeading } from "../archive/local.ts";
 import { redact, scan, cleanLinks, hasSensitive } from "../archive/safety.ts";
 import { inferRole } from "../core/conversation.ts";
 import { openWorkspace, theme } from "./launch.ts";
@@ -19,10 +20,10 @@ function print(c: Conversation) {
   const title = document.createElement("h1");
   title.dir = "auto";
   title.textContent = c.title;
-  paper.replaceChildren(title, c.extraction.completeness + " · " + c.messageCount + " messages");
+  paper.replaceChildren(title, details(c));
   for (const message of c.messages) {
     const heading = document.createElement("h2");
-    heading.textContent = message.role;
+    heading.textContent = messageHeading(message);
     const pre = document.createElement("pre");
     pre.textContent = bodyText(message);
     pre.dir = "auto";
@@ -90,6 +91,7 @@ async function init() {
   const id = Number(params.get("tab"));
   const data = await acquire(id, () => settings.limit);
   const prepare = async () => {
+    status("Preparing export…");
     const result = await normalize(data, {
       title: field("title").value,
       selected: new Set(selected),
@@ -111,7 +113,16 @@ async function init() {
   const rows = data.messages;
   const findings = new Map<number, string[]>();
   for (const [index, row] of rows.entries()) {
-    const matches = scan(row.content);
+    const matches = [
+      ...new Set(
+        [
+          row.content,
+          row.model,
+          row.modelName,
+          ...(row.attachments ?? []).map((f) => f.name)
+        ].flatMap((s) => (s ? scan(s) : []))
+      )
+    ];
     if (matches.length) findings.set(index, matches);
     selected.add(index);
     if (index > 0 && index % 500 === 0) await new Promise((r) => setTimeout(r, 0));
@@ -137,6 +148,7 @@ async function init() {
     (sourceIdentity(data).conversationId
       ? ""
       : " No stable provider ID. Changes create new snapshots.");
+  showReport(data, id);
   let visible = Array.from(rows.keys());
   const pageSize = 30;
   let page = 0;
@@ -148,6 +160,8 @@ async function init() {
     const affected = [...findings.keys()].filter((index) => selected.has(index));
     const metadata = [
       data.title,
+      data.model ?? "",
+      data.modelName ?? "",
       ...["title", "tags", "project", "notes"].map((key) => field(key).value)
     ].some((s) => scan(s).length);
     el("risk").dataset.flagged = String(Boolean(affected.length || metadata));
@@ -170,6 +184,7 @@ async function init() {
     for (const index of visible.slice(page * pageSize, (page + 1) * pageSize)) {
       const row = rows[index]!;
       const item = document.createElement("article");
+      item.tabIndex = -1;
       item.className = "message " + inferRole(row.author, "You");
       const label = document.createElement("label");
       const check = document.createElement("input");
@@ -182,13 +197,23 @@ async function init() {
       };
       label.append(
         check,
-        `${index + 1} · ${row.author}${findings.has(index) ? " · " + findings.get(index)!.join(", ") : ""}`
+        `${index + 1} · ${row.author}${row.timestamp ? " · " + row.timestamp : ""}${row.model ? " · " + row.model : ""}${row.rich?.some((block) => block.kind === "writing") ? " · Writing block" : ""}${findings.has(index) ? " · " + findings.get(index)!.join(", ") : ""}`
       );
       const content = document.createElement("pre");
       content.dir = "auto";
       const text = cleanLinks(row.content);
       content.textContent = field("redact").checked ? redact(text) : text;
       item.append(label, content);
+      if (row.omissions?.length || row.attachments?.length) {
+        const note = document.createElement("small");
+        note.textContent = [
+          row.attachments?.length ? row.attachments.length + " file references · no originals" : "",
+          row.omissions?.length ? "Omitted · " + row.omissions.join(", ") : ""
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        item.append(note);
+      }
       box.append(item);
     }
     count();
@@ -219,6 +244,20 @@ async function init() {
     });
   }
   let timer: number;
+  function endpoint(last: boolean) {
+    window.clearTimeout(timer);
+    field("search").value = "";
+    visible = Array.from(rows.keys());
+    page = last ? Math.floor((rows.length - 1) / pageSize) : 0;
+    render();
+    const item = el("messages").querySelector<HTMLElement>(
+      last ? "article:last-child" : "article:first-child"
+    );
+    item?.focus();
+    item?.scrollIntoView({ block: "start" });
+  }
+  on("firstTurn", () => endpoint(false));
+  on("lastTurn", () => endpoint(true));
   field("search").oninput = () => {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {

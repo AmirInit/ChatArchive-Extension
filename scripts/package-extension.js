@@ -13,6 +13,7 @@ const required = new Set([
   "popup.html",
   "workspace.html",
   "service-worker.js",
+  "import-reader.js",
   "popup.js",
   "workspace.js",
   "content.js",

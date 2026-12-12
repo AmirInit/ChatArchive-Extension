@@ -1,3 +1,5 @@
+import { coverage } from "../archive/coverage.ts";
+import { readExport } from "./file.ts";
 import { capture, type Capture } from "../content/capture.ts";
 import {
   CaptureFault,
@@ -9,7 +11,13 @@ import {
 import { getPlatformById } from "../core/platforms.ts";
 import { el, on, status } from "./dom.ts";
 
-const labels = { auto: "Automatic", dom: "Read page", visible: "Visible messages" };
+const labels = {
+  auto: "Full conversation",
+  dom: "Read page",
+  visible: "Visible messages",
+  file: "ChatGPT export"
+};
+import { stageLabels as stages } from "../content/progress.ts";
 async function copy(report: Report) {
   try {
     await navigator.clipboard.writeText(diagnosticText(report));
@@ -42,8 +50,10 @@ export async function acquire(id: number, limit: () => number): Promise<Capture>
     }
   };
   on("source", focusSource);
-  let mode: CaptureMode = "auto";
-  let first = true;
+  const requested = new URLSearchParams(location.search).get("mode");
+  let mode: CaptureMode =
+    requested === "file" || requested === "dom" || requested === "visible" ? requested : "auto";
+  let first = !requested;
   // Each new attempt requires a click. No background retries or stored transcripts.
   for (;;) {
     const report: Report = { mode };
@@ -61,25 +71,30 @@ export async function acquire(id: number, limit: () => number): Promise<Capture>
     el("reportPanel").hidden = true;
     el<HTMLDetailsElement>("reportPanel").open = false;
     status("Extracting… Keep this page and the source tab open.");
-    if (!first) await focusSource();
+    if (!first && mode !== "file") await focusSource();
     first = false;
     const start = performance.now();
     const show = () => reveal(id).catch(() => undefined);
-    const timer = window.setTimeout(show, 4000);
     let data: Capture | undefined;
     try {
-      data = await capture(
-        id,
-        (count) => status(`${describe()} · ${count} messages found…`),
-        control.signal,
-        limit(),
-        report,
-        (stage) =>
-          status(
-            describe() +
-              (stage === "waiting" ? " · Waiting for conversation turns…" : " · Extracting…")
-          )
-      );
+      if (mode === "file") {
+        report.provider = "chatgpt";
+        data = await readExport(id, control.signal);
+        report.source = data.source;
+        report.strategy = data.strategy;
+        report.completeness = data.completeness;
+        report.count = data.messages.length;
+        report.coverage = coverage(data);
+      } else {
+        data = await capture(
+          id,
+          (count) => status(describe() + " · " + count + " messages found…"),
+          control.signal,
+          limit(),
+          report,
+          (stage) => status(describe() + " · " + stages[stage] + "…")
+        );
+      }
       report.outcome = "success";
     } catch (error) {
       report.outcome =
@@ -90,7 +105,7 @@ export async function acquire(id: number, limit: () => number): Promise<Capture>
             : "interrupted";
     } finally {
       report.durationMs = performance.now() - start;
-      clearTimeout(timer);
+
       await show();
       el("loading").hidden = true;
     }
@@ -109,8 +124,11 @@ export async function acquire(id: number, limit: () => number): Promise<Capture>
     el("reportDetails").textContent = diagnosticText(report);
     on("copyFailure", () => copy(report));
     el("alternatives").hidden = code === "route" || code === "unavailable";
+    el("retryFile").hidden =
+      report.provider !== "chatgpt" || report.route === "unsupported" || code === "unavailable";
     el("retry").focus();
     mode = await new Promise<CaptureMode>((resolve) => {
+      on("retryFile", () => resolve("file"));
       on("retry", () => resolve("auto"));
       on("retryDom", () => resolve("dom"));
       on("visible", () => resolve("visible"));

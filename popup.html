@@ -4,7 +4,14 @@
 <header><div class="brand"><img class="mark" alt="">ChatArchive</div><button id="settings" class="quiet">Settings</button></header>
 <main><div class="eyebrow" id="provider">Checking active tab…</div>
 <h1 id="page" dir="auto">Archive conversation</h1>
-<p id="hint">Review messages before saving locally or to a private repository.</p>
+<p id="hint">Full history can use your signed-in session on this site. Review before saving.</p>
+<label for="captureMode">Capture</label>
+<select id="captureMode">
+  <option value="auto">Full conversation · selected branch</option>
+  <option value="dom">Read page · skip provider requests</option>
+  <option value="visible">Visible messages · partial</option>
+  <option value="file" id="fromExport" hidden disabled>Open ChatGPT export · local JSON</option>
+</select>
 <button class="primary wide" id="quick" disabled>Quick Archive <span aria-hidden="true">↗</span></button>
 <small id="shortcut">Opens a separate review tab</small></main>
 <script type="module" src="/src/ui/popup.ts"></script></body></html>

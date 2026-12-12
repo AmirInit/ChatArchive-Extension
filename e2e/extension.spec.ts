@@ -8,6 +8,7 @@ import {
 } from "@playwright/test";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import type { Conversation } from "../src/archive/model.ts";
 
 const dist = resolve("dist");
 const sourceUrl = "https://chatgpt.com/c/abc";
@@ -84,7 +85,8 @@ async function quickArchive(
   provider: string,
   errors: string[],
   existing?: Page,
-  control?: Page
+  control?: Page,
+  mode?: "dom" | "visible" | "file"
 ) {
   const extension = control ?? (await worker(context));
   const popup = await context.newPage();
@@ -111,12 +113,16 @@ async function quickArchive(
   // Load the popup document in a background page so the chat stays active.
   await popup.goto(new URL("/popup.html", extension.url()).href);
   await expect(popup.locator("#provider")).toContainText(provider);
+  await expect(popup.locator("#captureMode")).toHaveValue("auto");
+  if (mode) await popup.locator("#captureMode").selectOption(mode);
   const opened = context.waitForEvent("page");
   const start = performance.now();
   await popup.locator("#quick").click();
   const page = await opened;
   page.on("pageerror", (error) => errors.push(error.name));
-  await expect(page).toHaveURL(new URL("/workspace.html?tab=" + id, extension.url()).href);
+  await expect(page).toHaveURL(
+    new URL("/workspace.html?tab=" + id + (mode ? "&mode=" + mode : ""), extension.url()).href
+  );
   return { page, start, source };
 }
 
@@ -717,6 +723,268 @@ test("reloading the unpacked extension can reacquire an already open background 
     const again = await quickArchive(context, sourceUrl, "ChatGPT", errors, source, control);
     await expect(again.page.locator("#summary")).toHaveText("1 of 1 selected");
     await expect(again.page.locator("#messages")).toContainText("Delayed prompt");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+const projectUrl = "https://chatgpt.com/g/g-p-example-project/c/example";
+const expectedReads = [
+  "GET " + new URL(projectUrl).pathname,
+  "GET /api/auth/session",
+  "GET /backend-api/conversation/example"
+];
+
+async function projectFixture(context: BrowserContext, turns: string, history: object | null) {
+  const reads: string[] = [];
+  await context.route(/^https?:/, (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    reads.push(request.method() + " " + url.pathname + url.search);
+    if (url.href === projectUrl)
+      return route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: "<!doctype html><title>Project</title><main>" + turns + "</main>"
+      });
+    if (url.origin === "https://chatgpt.com" && request.method() === "GET") {
+      if (url.pathname === "/api/auth/session")
+        return route.fulfill({ json: { accessToken: "offline-placeholder" } });
+      if (
+        url.pathname === "/backend-api/conversation/example" &&
+        request.headers().authorization === "Bearer offline-placeholder"
+      )
+        return history
+          ? route.fulfill({ json: history })
+          : route.fulfill({ status: 401, body: "Unavailable" });
+    }
+    return route.abort();
+  });
+  return reads;
+}
+
+async function downloadArchive(page: Page) {
+  await page.locator("#format").selectOption("json");
+  const downloading = page.waitForEvent("download");
+  await page.locator("#download").click();
+  const saved = await downloading;
+  return JSON.parse(readFileSync(await saved.path(), "utf8")) as Conversation;
+}
+
+test("ChatGPT Project full history and local export both restore the same 30 turns and edited Writing Block", async () => {
+  const context = await isolated(dist);
+  try {
+    const prompt =
+      Array.from({ length: 3000 }, (_, i) => "    Keep line " + i + "  ").join("\n") +
+      "\n\n```python\n  x = '```'\n```\n";
+    const mapping: Record<string, unknown> = { root: { id: "root", parent: null } };
+    const expected: string[] = [];
+    const mounted: string[] = [];
+    for (let i = 1; i <= 30; i++) {
+      const id = "m" + i;
+      const role = i % 2 ? "user" : "assistant";
+      const text = i === 7 || i === 9 ? "ok" : "پیام " + i;
+      const body =
+        i === 2 ? 'شروع\n<WritingBlock id="one">older revision</WritingBlock>\nپایان' : text;
+      expected.push(i === 2 ? "شروع\n" + prompt + "\nپایان" : text);
+      mapping[id] = {
+        id,
+        parent: i === 1 ? "root" : "m" + (i - 1),
+        message: {
+          id,
+          author: { role },
+          recipient: "all",
+          create_time: 1700000000 + i,
+          content: { content_type: "text", parts: [body] },
+          metadata:
+            i === 2
+              ? {
+                  model_slug: "alpha",
+                  model_name: "Alpha",
+                  writing_blocks: { one: { content: prompt } }
+                }
+              : i % 2
+                ? {}
+                : { model_slug: "beta", model_name: "Beta" }
+        }
+      };
+      if (i > 24)
+        mounted.push(
+          `<div data-message-author-role="${role}" data-message-id="${id}">${text}</div>`
+        );
+    }
+    const chat = {
+      conversation_id: "example",
+      current_node: "m30",
+      title: "طرح Notes",
+      language: "fa",
+      create_time: "1700000000.123456",
+      update_time: 1700000099789,
+      mapping
+    };
+    const reads = await projectFixture(context, mounted.join(""), chat);
+    const errors: string[] = [];
+    const { page, source } = await quickArchive(context, projectUrl, "ChatGPT", errors);
+    await expect(source.locator("[data-message-id]")).toHaveCount(6);
+    await expect(page.locator("#summary")).toHaveText("30 of 30 selected");
+    await page.locator("#captureReport summary").click();
+    await expect(page.locator("#reportGrid")).toContainText("30 / 30");
+    await expect(page.locator("#reportGrid")).toContainText("1 detected · 1 writing");
+    const online = await downloadArchive(page);
+    expect(reads).toEqual(expectedReads);
+    expect(online).toMatchObject({
+      providerName: "ChatGPT",
+      conversationId: "example",
+      originalTitle: chat.title,
+      language: "fa",
+      extraction: { source: "api", strategy: "chatgpt-api", completeness: "branch" },
+      createdAt: "2023-11-14T22:13:20.123456Z",
+      modifiedAt: "2023-11-14T22:14:59.789Z",
+      models: ["alpha", "beta"],
+      messageCount: 30,
+      coverage: {
+        startVerified: true,
+        branchVerified: true,
+        missingCount: 0,
+        expectedCount: 30,
+        writingBlocks: 1,
+        timestamps: 30
+      }
+    });
+    expect(online.messages.map((m) => m.blocks.map((b) => b.text).join(""))).toEqual(expected);
+    expect(online.messages[0]).toMatchObject({ id: "m1", model: null });
+    expect(online.messages.at(-1)).toMatchObject({ id: "m30", model: "beta" });
+    expect(online.messages[1]).toMatchObject({
+      id: "m2",
+      model: "alpha",
+      modelName: "Alpha",
+      timestamp: "2023-11-14T22:13:22.000Z"
+    });
+    expect(online.messages[1]?.blocks[1]).toEqual({
+      kind: "writing",
+      type: "markdown",
+      text: prompt
+    });
+    expect(JSON.stringify(online)).not.toMatch(/older revision|offline-placeholder/);
+
+    const opened = context.waitForEvent("page");
+    await page.locator("#fileReview").click();
+    const review = await opened;
+    review.on("pageerror", (error) => errors.push(error.name));
+    await expect(review.locator("#localExport")).toBeVisible();
+    await review.locator("#localExport").setInputFiles({
+      name: "conversations.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify([{ id: "other", title: "Unrelated", mapping: {} }, chat]))
+    });
+    await expect(review.locator("#summary")).toHaveText("30 of 30 selected");
+    const offline = await downloadArchive(review);
+    expect(offline.extraction).toMatchObject({
+      source: "file",
+      strategy: "chatgpt-export",
+      completeness: "branch"
+    });
+    expect(offline).toMatchObject({
+      id: online.id,
+      providerName: online.providerName,
+      conversationId: online.conversationId,
+      originalTitle: online.originalTitle,
+      createdAt: online.createdAt,
+      modifiedAt: online.modifiedAt,
+      models: online.models,
+      language: online.language
+    });
+    expect(offline.messages).toEqual(online.messages);
+    expect(offline.coverage).toEqual(online.coverage);
+    expect(reads).toEqual(expectedReads);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("ChatGPT 401 falls back to the mounted Writing Block and reports a reference-only file", async () => {
+  const context = await isolated(dist);
+  try {
+    const prompt = "    Keep this line  \n    and this one  \n";
+    const reads = await projectFixture(
+      context,
+      `<div data-message-author-role="user" data-message-id="m1">درخواست</div>
+      <section data-turn="assistant">
+        <div data-message-author-role="assistant" data-message-id="m2">متن</div>
+        <div data-writing-block><div data-testid="writing-block-header-surface">Prompt<button>Copy</button></div>
+        <div class="ProseMirror" role="textbox" contenteditable="true">${prompt}</div></div>
+        <button data-filename="notes.txt" data-mime-type="text/plain" data-size="24">Download</button>
+        <div data-chatgpt-composer><div contenteditable>Draft</div></div>
+      </section>`,
+      null
+    );
+    const errors: string[] = [];
+    const { page } = await quickArchive(context, projectUrl, "ChatGPT", errors);
+    await expect(page.locator("#summary")).toHaveText("2 of 2 selected");
+    await expect(page.locator("#quality")).toContainText("File references only");
+    const archive = await downloadArchive(page);
+    expect(reads).toEqual(expectedReads);
+    expect(archive.extraction).toMatchObject({ source: "dom", completeness: "partial" });
+    expect(archive.coverage).toMatchObject({
+      branchVerified: false,
+      expectedCount: null,
+      writingBlocks: 1,
+      attachments: 1,
+      omissions: ["attachment"]
+    });
+    const answer = archive.messages[1]!;
+    expect(answer.blocks.filter((b) => b.kind === "writing")).toEqual([
+      { type: "markdown", kind: "writing", text: prompt }
+    ]);
+    expect(answer.attachments).toEqual([
+      {
+        name: "notes.txt",
+        mimeType: "text/plain",
+        size: 24,
+        status: "reference",
+        path: null,
+        sha256: null
+      }
+    ]);
+    expect(JSON.stringify(archive)).not.toMatch(/Draft|Copy|Download|offline-placeholder/);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("a page-only toolbar capture never opens a ChatGPT session", async () => {
+  const context = await isolated(dist);
+  try {
+    const url = "https://chatgpt.com/c/offline";
+    const errors: string[] = [];
+    const requested: string[] = [];
+    await context.route(/^https?:/, (route) => {
+      if (route.request().url() === url)
+        return route.fulfill({
+          contentType: "text/html",
+          body: '<main><article data-message-author-role="user">First</article><article data-message-author-role="assistant">Last</article></main>'
+        });
+      if (
+        route.request().url().includes("/api/") ||
+        route.request().url().includes("/backend-api/")
+      )
+        requested.push(route.request().method());
+      return route.abort();
+    });
+    const { page } = await quickArchive(
+      context,
+      url,
+      "ChatGPT",
+      errors,
+      undefined,
+      undefined,
+      "dom"
+    );
+    await expect(page.locator("#summary")).toContainText("2");
+    await expect(page.locator("#provider")).toContainText("dom");
+    expect(requested).toEqual([]);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

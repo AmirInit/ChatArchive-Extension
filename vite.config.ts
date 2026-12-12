@@ -10,6 +10,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         "service-worker": resolve(import.meta.dirname, "src/background/service-worker.ts"),
+        "import-reader": resolve(import.meta.dirname, "src/archive/import-reader.ts"),
         popup: resolve(import.meta.dirname, "popup.html"),
         workspace: resolve(import.meta.dirname, "workspace.html")
       },

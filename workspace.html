@@ -29,6 +29,21 @@
           <button id="stop">Stop &amp; review</button><button id="cancel">Cancel</button>
         </div>
       </div>
+      <section id="filePanel" class="card" hidden>
+        <div class="eyebrow">ChatGPT · Local recovery</div>
+        <h1>Find this conversation in an export</h1>
+        <p>
+          Request a data export in ChatGPT settings. Unzip it locally and select the conversations
+          JSON file or part. It can contain your entire account history.
+        </p>
+        <p>
+          The extension reads the selected file on this device. Only the matching conversation
+          enters review. Check its date and branch before saving. Maximum file size is 512 MiB.
+        </p>
+        <label for="localExport">ChatGPT conversations JSON</label>
+        <input type="file" id="localExport" accept=".json,application/json" />
+        <button id="cancelImport">Cancel</button>
+      </section>
       <section id="recovery" class="card" hidden aria-labelledby="stage">
         <div class="eyebrow" id="stage"></div>
         <h1>Review the source conversation</h1>
@@ -45,7 +60,8 @@
           </p>
           <div class="row">
             <button id="retryDom">Read page</button
-            ><button id="visible">Visible messages · partial</button>
+            ><button id="visible">Visible messages · partial</button
+            ><button id="retryFile" hidden>Open ChatGPT export</button>
           </div>
         </div>
         <div class="row spread">
@@ -67,6 +83,21 @@
             ><button class="quiet" id="diagnostics">Copy diagnostics</button>
           </div>
           <p id="quality"></p>
+          <details id="captureReport">
+            <summary>Capture report &amp; recovery</summary>
+            <dl id="reportGrid"></dl>
+            <p id="historyHint"></p>
+            <div class="row tools">
+              <button id="fullReview">Retry full history</button>
+              <button id="domReview">Read page</button>
+              <button id="visibleReview">Visible messages · partial</button>
+              <button id="fileReview" hidden>Open ChatGPT export</button>
+            </div>
+          </details>
+          <div class="row endpoints">
+            <button id="firstTurn" class="quiet">↑ First message</button>
+            <button id="lastTurn" class="quiet">↓ Last message</button>
+          </div>
           <div class="row tools">
             <button id="all">All</button><button id="none">None</button
             ><button id="assistant">Assistant</button><button id="latest">Last reply</button
@@ -114,7 +145,10 @@
                   placeholder="{platform} - {title}"
                   dir="auto"
                 /><small>{date}, {time}, {source}, {strategy}, {count}</small>
-                <label><input type="checkbox" id="metadata" checked /> Markdown metadata</label>
+                <label
+                  ><input type="checkbox" id="metadata" checked /> Readable Markdown
+                  information</label
+                ><small>YAML frontmatter always includes source metadata.</small>
               </details>
             </div>
             <div id="github" hidden>
