@@ -34,6 +34,14 @@ Each index record lives at `<root>/archive-index/<id><suffix>.json`. Its version
 
 Copy the index with the archives when moving a collection. A fresh extension installation can recover the mapping directly from the selected branch. A missing record may lead to a duplicate if the original folder has a different name. If an index entry or tracked file was edited outside the extension, inspect Git history, preserve the edits separately and restore a matching record and files together before retrying. Store your own extra notes in a separate file. Treat repository writers as trusted and verify destination paths because index records are unsigned.
 
+## Optional compressed storage
+
+Leave **Compress archive (ZIP)** off for normal GitHub search, rendering and text diffs. Git already compresses objects. Opting in for a review applies only to the current workspace and is independent of the local choice. ZIP files are readable to anyone with access. Their representation may make delta storage less efficient. A smaller upload does not guarantee smaller repository history.
+
+For a matching logical package, both modes use the same index and content hash. An unchanged cross-mode request keeps the existing files, reports the actual paths and writes nothing. A changed archive in the opposite mode is blocked for that index. There is no automatic conversion or deletion. Retain all previously chosen inner formats when updating a ZIP. New partial snapshots have separate keys. The v1 digest includes extension version, annotation, coverage and format evidence, so a change to those inputs can create a new partial snapshot or a reviewable update even when the source text is unchanged.
+
+After confirmation only, the adapter sends the reviewed binary via a Base64 [Git blob](https://docs.github.com/en/rest/git/blobs), checks the returned object ID against the exact bytes and adds its SHA to a single [tree](https://docs.github.com/en/rest/git/trees) with readable metadata and the index. The 12 MiB product limit applies to compressed bytes plus outer metadata before Base64. The ZIP contains the selected transcript files and their metadata. No extra uncompressed transcript is written. Local originals are excluded. API failures can leave unreferenced objects on GitHub. Only a confirmed branch update constitutes publication.
+
 ## Publication protocol and limits
 
 - Review reads the exact [branch reference](https://docs.github.com/en/rest/git/refs), its commit and individual [Git trees](https://docs.github.com/en/rest/git/trees) needed for the destination and index. It reads an existing index [blob](https://docs.github.com/en/rest/git/blobs), never the entire archive collection. This avoids the [1,000-entry directory limit](https://docs.github.com/en/rest/repos/contents#get-repository-content) of the Contents API. Truncated listings and ambiguous case or Unicode matches stop the operation.

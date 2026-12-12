@@ -2,6 +2,31 @@
 
 Measured with synthetic data on Linux, 2026-12-12. These measurements cover different workloads. Do not extrapolate them to a signed-in session or 3,000 real open tabs.
 
+## 2.4.0 export sizes and cost
+
+Run `node --experimental-strip-types --expose-gc scripts/benchmark-compression.mjs` with Node 26.15.0. This deterministic synthetic workload contains 56 turns, eight prompts, Persian and English text and 16 relatively large tool outputs. The fixed-size sample uses a UTF-8 prefix. Other rows include the relevant metadata file. Each median covers three trials after one warm-up, excluding initial normalization. Timings include native compression and decompressed-byte comparison.
+
+| Input | Original bytes | ZIP bytes | Saved | Median |
+| --- | ---: | ---: | ---: | ---: |
+| Markdown sample only | 559,855 | 122,503 | 78.1% | 27.8 ms |
+| Markdown and metadata | 602,775 | 132,143 | 78.1% | 29.5 ms |
+| Markdown, JSON and metadata | 1,226,416 | 265,426 | 78.4% | 52.4 ms |
+| Same formats with 40 selected conversation turns | 317,054 | 58,321 | 81.6% | 15.3 ms |
+
+Filtering changes the content and produces a partial archive. Compression alone preserves the export bytes. The sample deliberately contains repeated vocabulary. Expect less benefit from encrypted or already compressed content. An independent offline Vivaldi smoke test with eight 4,000-line prompts and highly repetitive tool data produced 182,113 ZIP bytes from 3,307,424 input bytes. This ad hoc run also checked all 56 message texts, tool selection and document recovery against independent expected strings.
+
+Three alternating runs of the mounted 3,000-message benchmark on the previous tag and current build, using the commands below and identical dependencies, gave these medians. The measured heap delta covers extraction only. It cannot establish peak ZIP memory. No real account data or existing browser tabs were involved.
+
+| Measurement | 2.3.0 | 2.4.0 |
+| --- | ---: | ---: |
+| jsdom extraction, ms | 398 | 422 |
+| Serialization, ms | 4 | 3 |
+| Sampled heap delta, bytes | 22,415,792 | 22,470,576 |
+| After collection, bytes | 75,490,656 | 75,485,072 |
+| Chromium Quick Archive to summary, ms | 2,425 | 2,407 |
+
+The Chromium samples were 3,365 / 2,413 / 2,425 and 2,406 / 2,424 / 2,407 ms. Treat small differences as run-to-run variation. The unpacked extension totals 262,281 bytes across 18 files, with 117,860 bytes in the targeted content bundle. ZIP creation runs only on explicit request in the review page. See [memory limits](zip-format.md#resource-and-integrity-boundaries).
+
 ## 2.3.0 document and diagnostics comparison
 
 Three alternating fresh runs of v2.2.0 and 2.3.0 on the same host, Node 26.15.0 and dependencies. Use the commands below with the 2.3 script. Both returned 3,000 rows and 3,280,891 serialized bytes. Medians follow.

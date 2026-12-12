@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0 · Prerelease · 2026-12-12
+
+- Add optional local DEFLATE ZIP with Unicode filenames, progress, cancellation and verification against original bytes. Include matching files from disk with SHA-256 and provenance.
+- Add a separate GitHub ZIP option with readable metadata and index, preflight checks, verified binary blobs, cross-mode duplicate suppression and no automatic migrations.
+- Exclude tool outputs on request, keep original turn positions and mark subsets. Protect sensitive tool text and check projected Markdown before publication.
+- Convert supported interactive replies into static Markdown, retain supported model source in JSON and improve grouped citations and current document revision handling.
+- Record aggregate 2.3 acceptance evidence. The 2.4 feature set needs signed-in verification. See [release notes](docs/releases/2.4.0.md).
+
 ## 2.3.0 · Prerelease · 2026-12-12
 
 - Diagnose signed-in retrieval, parsing, validation and fallback in a bounded sanitized report.

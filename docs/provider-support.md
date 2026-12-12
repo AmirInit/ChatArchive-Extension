@@ -1,6 +1,6 @@
 # Capture coverage and limitations
 
-The toolbar recognizes an HTTPS origin and, on shared domains, a path prefix. Detection means an adapter exists. A page may still lack an accessible transcript. **No signed-in provider was verified live for this build.** All checks below use synthetic data. The registry in `src/core/platforms.ts` controls injection. The content adapters in `src/content/platforms.js` recheck the location. Tests check their agreement.
+The toolbar recognizes an HTTPS origin and, on shared domains, a path prefix. Detection means an adapter exists. A page may still lack an accessible transcript. **No signed-in provider was verified live for this build.** Automated checks use synthetic data. Field reports are labeled by version. The registry in `src/core/platforms.ts` controls injection. The content adapters in `src/content/platforms.js` recheck the location. Tests check their agreement.
 
 | Provider | Preferred capture and fallback | Evidence | Important limitation |
 | --- | --- | --- | --- |
@@ -15,6 +15,12 @@ The toolbar recognizes an HTTPS origin and, on shared domains, a path prefix. De
 | Mistral, HuggingChat, Meta AI, Poe, Phind, You.com | Experimental DOM selectors | Minimal synthetic pairs | No current authenticated layouts verified |
 
 Chrome's isolated world generally cannot access a site's JavaScript globals. Embedded JSON scripts and DOM nodes are available where the page exposes them. Tests also simulate globals for compatible state shapes. No code runs in the main world. Provider requests are triggered only for the selected tab, reject redirects and time out after 12 seconds. Failed provider requests can fall back to DOM. The extension never sends its GitHub credential to a provider.
+
+## Field acceptance and 2.4 regression
+
+One user-reported authenticated ChatGPT Project capture on 2.3.0 recovered 56 of 56 expected turns (20 user, 20 assistant and 16 tool outputs), eight Writing Blocks and no reported unresolved Writing Blocks. The selected branch and start were verified. `chatgpt-api` supplied provider dates, per-message timestamps and model evidence. Ten turns had missing citations. The provider did not expose a project name or language in that capture. Attachment bytes were absent and some presentation markup remained in Markdown. These are aggregate observations only. No account data, transcript, provider ID, browser state or downloaded archive was collected.
+
+The 2.4 browser suite models this distribution with independent synthetic content. It checks full order, eight exact bodies, dates, model counts, separate citation gaps, tool filtering to 40 turns, ZIP integrity and local file inclusion. The request strategy and selected branch traversal are unchanged. [Static projections](interactive.md) also recognize supported nested sources. A current Canvas, document or Artifact revision must be explicit, visible and unambiguous. Missing or conflicting versions produce omissions. No replay of hidden operations or automatic file downloads. Signed-in 2.4 verification remains open.
 
 ## ChatGPT Project evidence for 2.3
 

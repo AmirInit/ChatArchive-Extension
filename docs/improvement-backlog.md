@@ -23,6 +23,8 @@ Review quarterly or when fixture failures change priorities. Costs are relative 
 
 - Separate [retrieval outcomes](retrieval-research.md), history and missing documents. Include provider metadata sources, closed diagnostic codes and affected-turn links. Prefer exact ownership over proximity. Do not fetch arbitrary document URLs, replay private sessions, or silently accept label-only output.
 
+- Added [ZIP with on-device verification](zip-format.md), separate local and remote choices and storage-neutral identity. Kept native DEFLATE over a dependency for ZIP64 or untrusted import. Tool output and interactive presentation now have independent scope and safety checks. File originals require a local selection.
+
 ## Proposed work
 
 | Priority and cost | Improvement and benefit | Risk and trade-off | Alternative or acceptance gate |
@@ -33,7 +35,9 @@ Review quarterly or when fixture failures change priorities. Costs are relative 
 | P1 Medium | Import user-selected official provider exports offline | Formats change and archives can include many unrelated conversations | Start with one selected chat, bounded parsers and hostile ZIP fixtures. Keep capture independent |
 | P1 Medium | Preview changed messages and annotations and compare selected branch endpoints | Reading prior metadata adds latency and requires version handling | Retain the aggregate degradation guard and companion notes |
 | P1 Medium | Key each verified branch by provider lineage and support explicit moves | Branch rebases, stale paths and collisions could orphan files | Separate snapshots and dry-run plans with manual confirmation, never delete an untracked file |
-| P1 Large | Verified original attachments, Canvas revision chains and bounded retrieval | Expiring URLs, private credentials, hostile files and payload growth | Keep reference-only manifests and explicit omissions until retrieval can be isolated |
+| P1 Large | Provider-verified file identity and authorized direct retrieval for originals and revisions | Expiring URLs, redirects, credential isolation and memory caps | Keep exact local pairing. Require independently scoped downloads, explicit byte limits and a private destination review |
+| P1 Medium | Compare eligible changes across archive writer versions before saving | Avoid redundant partial snapshots without accidentally treating distinct sources as identical | Keep v1 keys stable until a dual-reader migration and downgrade tests exist |
+| P1 Medium | Stream final ZIP output for large local exports | Lower peak memory versus new file permissions and interrupted saves | First measure peak heap with incompressible files and compare with current verified bytes |
 | P1 Medium | Streaming local JSONL and resumable chunks, reduce peak heap and stalls | Native streaming sinks vary by browser, resumable state may retain secrets | Benchmark workers and explicit temporary storage separately, keep existing caps |
 | P2 Large | Multi-chat selection with per-item retries and optional scoped incremental backups | Enumeration, consent, rate limiting, worker interruption and token lifetime | Start with explicit foreground selection, concurrency one, cancellation and synthetic recovery tests. No schedule by default |
 | P2 Medium | Search across exported files and duplicate recovery after a damaged index | Stale caches and private local copies | Disposable user-selected folder index, prefer ordinary Git search first |

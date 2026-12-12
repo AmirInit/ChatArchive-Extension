@@ -5,7 +5,7 @@ Use Node 24, npm and Python 3 on Linux. Tests use Node's native TypeScript strip
 ```sh
 npm ci --ignore-scripts
 npm audit --audit-level=high
-npm run check:version -- v2.3.0
+npm run check:version -- v2.4.0
 npm run check:secrets
 npm run lint
 npm run typecheck
@@ -13,7 +13,7 @@ npm test
 npm run package:extension
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.tools/browsers" node_modules/.bin/playwright install --no-remove --no-shell chromium
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.tools/browsers" npm run test:e2e
-(cd artifacts && sha256sum --check chatarchive-2.3.0.zip.sha256)
+(cd artifacts && sha256sum --check chatarchive-2.4.0.zip.sha256)
 node scripts/compatibility-summary.js
 node --expose-gc scripts/benchmark-extraction.cjs 3000
 ```
@@ -41,3 +41,11 @@ Use synthetic content in authorized sessions. For each primary provider include 
 Follow the [30-turn Project procedure](history-recovery.md#regression-checks). Compare the saved Writing Block against the exact source, including internal code fences, the final line, changed edits and repeated prompts. Compare creation dates, model fields and omission warnings in Markdown and JSON. Repeat from a selected local JSON export. Never upload an account export.
 
 Start with a short synthetic conversation. Test a ChatGPT Project separately. Choose Quick Archive from the toolbar, check both roles and edit the title. Compare downloaded Markdown and JSON. Repeat after switching chats in the same tab, after returning from a background tab and after Reload. Try one long thread with a regenerated reply. If capture is empty, check **Back to source**, then **Read page**, then **Visible messages** if needed. Verify the last option says partial. Review the allowlisted diagnostic report before sharing. Never include a screenshot of a real conversation, a URL, page HTML or developer console logs.
+
+## Compression acceptance
+
+1. Use a synthetic Project with 20 user turns, 20 assistant turns, 16 visible tool results, eight saved Writing Blocks, known dates, a table, chart, code and a file reference. Confirm 56 selected, order, branch evidence, model information, all eight exact documents and independent missing-source counts. Inspect every interactive value against the page.
+2. Clear **Include tool outputs**. Confirm 40 selected, 16 intentionally omitted, original IDs, a partial status and no tool content. Restore **Full archive**. Test individual selections. Inspect sensitive-pattern warnings and redaction.
+3. Choose local **Markdown + JSON** and enable **Compress archive (ZIP)**. Provide a uniquely named matching copy from disk. Cancel one run and check for no download. Repeat, compare sizes, verify SHA-256 and inspect a trusted unpacked archive with the [standalone verifier](archive-format.md#identity-and-integrity). Repeat with each individual format. Confirm an ambiguous, oversized or wrong-type file stops export. Local originals must never appear in a GitHub plan.
+4. Only with a disposable authorized private destination, select GitHub ZIP. Confirm the paths and readable metadata. Check that opening and cancelling review creates no branch update. Confirm one publication, verify the outer digest and the separate extracted files, then repeat without changes. Switching the storage checkbox alone must produce a no-op. A changed existing archive must use its previous storage mode. Repeat the [conflict and visibility checks](github-integration.md#recovery-and-manual-acceptance).
+5. Reproduce size measurements with `node --experimental-strip-types --expose-gc scripts/benchmark-compression.mjs`. Report synthetic inputs and observations only. Do not commit any private transcript, filenames, tokens or local test profiles.

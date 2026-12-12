@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/AmirInit/ChatArchive-Extension/actions/workflows/ci.yml"><img alt="Continuous integration on main" src="https://github.com/AmirInit/ChatArchive-Extension/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="CHANGELOG.md"><img alt="Version 2.3.0 prerelease" src="https://img.shields.io/badge/2.3.0-prerelease-5146b9"></a>
+  <a href="CHANGELOG.md"><img alt="Version 2.4.0 prerelease" src="https://img.shields.io/badge/2.4.0-prerelease-5146b9"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-087965"></a>
 </p>
 
@@ -28,12 +28,12 @@ Pick up a project in another assistant, keep a record of technical decisions or 
 
 **Local by default.** The extension runs on demand in the tab you choose. It needs no ChatArchive account or backend, sends no telemetry and works without GitHub.
 
-**New in 2.3** · See why a provider request was skipped, failed or gave way to a page capture. Jump to turns missing Writing Blocks, compare saved prompts with rendered editors and check the sources of dates and model names. [Release notes](docs/releases/2.3.0.md)
+**New in 2.4** · Save a verified ZIP, see the space saved, include matching originals from disk and choose whether to keep tool output. Read static charts and checklists in Markdown and retain supported source text in JSON. [Release notes](docs/releases/2.4.0.md)
 
 ## Install in Vivaldi
 
-1. Download the ZIP and matching `.sha256` file from [the 2.3.0 prerelease](https://github.com/AmirInit/ChatArchive-Extension/releases/tag/v2.3.0), or [build from source](#build-and-test). Check the version and revision before installing.
-2. On Linux, run `sha256sum --check chatarchive-2.3.0.zip.sha256` beside the ZIP. Extract the verified package to an empty folder you can keep at a stable path.
+1. Download the ZIP and matching `.sha256` file from [the 2.4.0 prerelease](https://github.com/AmirInit/ChatArchive-Extension/releases/tag/v2.4.0), or [build from source](#build-and-test). Check the version and revision before installing.
+2. On Linux, run `sha256sum --check chatarchive-2.4.0.zip.sha256` beside the ZIP. Extract the verified package to an empty folder you can keep at a stable path.
 3. Open `vivaldi://extensions`, enable **Developer Mode** and select **Load unpacked**. Choose the extracted folder containing `manifest.json`. For a source build, choose `dist/`.
 4. Pin ChatArchive to the toolbar. Check **Quick Archive** in `vivaldi://extensions/shortcuts`. Some profiles leave the suggested shortcut unassigned.
 
@@ -57,6 +57,13 @@ Markdown carries YAML frontmatter. Its readable information section is optional.
 
 A Context Bundle quotes the selected turns. It generates no summary and sends nothing to a model. Review the file before sharing it with another service.
 
+### Choose the scope and storage
+
+- **Full archive** selects every supported captured turn. **Conversation only** selects user and assistant messages. **Include tool outputs** toggles the available tool rows while retaining other selections. The workspace shows the tool text size before packaging. The export records intentional omissions and marks subsets partial.
+- **Compress archive (ZIP)** is optional for Markdown, JSON and combined exports. One local download contains your chosen files and `metadata.json`. Watch progress or cancel. The writer decompresses and compares the bytes on this device before offering a download. See [format and limits](docs/zip-format.md).
+- **Include local originals** accepts files you choose on disk that match unique attachment references. Choose trusted matching files only. Local ZIPs record provenance and checksums. File contents cannot be redacted. Remote assets are never opened automatically.
+- **GitHub** defaults to regular files for reading, searching and diffs. Selecting ZIP separately stores `conversation.zip` alongside readable metadata and the normal index. An unchanged archive keeps its storage mode. An update requires its existing mode. ZIP provides no encryption.
+
 ## Inspect the capture
 
 | Provider | Evidence |
@@ -65,7 +72,7 @@ A Context Bundle quotes the selected turns. It generates no summary and sends no
 | Copilot, Grok, DeepSeek | DOM fixtures or mocked provider responses |
 | HuggingChat, Kimi, Meta AI, Mistral, Phind, Poe, Qwen, You.com | Experimental adapters with limited synthetic coverage |
 
-**Signed-in provider behavior still needs live verification.** Provider layouts, lazy loading and hidden turns can change what the extension sees. The archive can include file labels but omits binary attachments.
+A signed-in Project test reported **56 of 56 turns and eight Writing Blocks** on 2.3.0. Ten turns had citation gaps. The [2.4 regression test](e2e/extension.spec.ts) uses synthetic data. This version still needs a signed-in check. Provider layouts, lazy loading and hidden turns can change what the extension sees. Review [interactive content and source limitations](docs/interactive.md).
 
 - **Selected branch** covers one path through a conversation. Other answers may exist.
 - **Unverified** means the extension could read messages but cannot confirm it found every turn.
