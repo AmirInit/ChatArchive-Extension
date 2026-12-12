@@ -491,3 +491,25 @@ dialog pre {
 #recovery .row {
   flex-wrap: wrap;
 }
+#strategyTrail {
+  padding-inline-start: 1.6rem;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#strategyTrail [data-warn="true"] {
+  color: var(--warn);
+}
+#writingWarning {
+  color: var(--warn);
+  border-inline-start: 3px solid currentColor;
+  padding-inline: 14px;
+  font-size: 14px;
+}
+#writingJumps {
+  flex-wrap: wrap;
+  gap: 3px;
+}
+#writingJumps button {
+  padding: 3px 6px;
+}

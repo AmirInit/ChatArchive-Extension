@@ -1,3 +1,4 @@
+import { showStrategy } from "./strategy.ts";
 import { coverage } from "../archive/coverage.ts";
 import { readExport } from "./file.ts";
 import { capture, type Capture } from "../content/capture.ts";
@@ -109,7 +110,10 @@ export async function acquire(id: number, limit: () => number): Promise<Capture>
       await show();
       el("loading").hidden = true;
     }
+    el("reportPanel").hidden = false;
+    el("reportDetails").textContent = diagnosticText(report);
     if (data) {
+      showStrategy(report);
       el("layout").hidden = false;
       on("diagnostics", () => copy(report));
       return data;
@@ -118,10 +122,8 @@ export async function acquire(id: number, limit: () => number): Promise<Capture>
     const cancelled = code === "cancelled";
     status(cancelled ? "Capture stopped." : "Capture needs attention.", !cancelled);
     el("recovery").hidden = false;
-    el("reportPanel").hidden = false;
     el("stage").textContent = describe();
     el("failure").textContent = messages[code];
-    el("reportDetails").textContent = diagnosticText(report);
     on("copyFailure", () => copy(report));
     el("alternatives").hidden = code === "route" || code === "unavailable";
     el("retryFile").hidden =

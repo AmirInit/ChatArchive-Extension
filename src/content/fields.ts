@@ -24,6 +24,7 @@ export type Segment = { kind: (typeof richKinds)[number]; start: number; end: nu
 export type Attachment = { name: string; mimeType?: string; size?: number };
 const reasons = new Set([
   "writing",
+  "citation",
   "document",
   "iframe",
   "image",
@@ -44,8 +45,14 @@ const label = (s: unknown) =>
 function integer(n: unknown, max: number): n is number {
   return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= max;
 }
+const metadataSource = (raw: unknown) =>
+  (["api", "state", "page", "dom", "file"] as const).find((k) => k === raw);
 export function sourceFields(event: Record<string, unknown>): Partial<Capture> {
   return {
+    unassignedWriting: event.unassignedWriting === true,
+    historyPartial: typeof event.historyPartial === "boolean" ? event.historyPartial : undefined,
+    projectName: label(event.projectName),
+    metadataSource: metadataSource(event.metadataSource),
     createdAt: timestamp(event.createdAt) ?? undefined,
     modifiedAt: timestamp(event.modifiedAt) ?? undefined,
     model: identifier(event.model),
@@ -77,6 +84,7 @@ export function readTurn(value: unknown): CaptureMessage {
     const val = identifier(t[key]);
     if (val) result[key] = val;
   }
+  if (metadataSource(t.metadataSource)) result.metadataSource = metadataSource(t.metadataSource);
   const time = timestamp(t.timestamp);
   if (time) result.timestamp = time;
   if (label(t.modelName)) result.modelName = label(t.modelName);

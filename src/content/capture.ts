@@ -18,7 +18,9 @@ import {
 } from "./diagnostics.ts";
 import { detectPlatform } from "../core/platforms.ts";
 
+export type MetadataSource = "api" | "state" | "dom" | "file" | "page";
 export interface CaptureMessage {
+  metadataSource?: MetadataSource;
   author: string;
   content: string;
   id?: string;
@@ -32,6 +34,10 @@ export interface CaptureMessage {
 }
 
 export interface Capture {
+  metadataSource?: MetadataSource;
+  projectName?: string;
+  historyPartial?: boolean;
+  unassignedWriting?: boolean;
   provider: string;
   createdAt?: string | number;
   modifiedAt?: string | number;
@@ -119,6 +125,7 @@ export async function capture(
     function receive(event: Record<string, unknown>) {
       try {
         if (event.type === "stage" && stages.some((s) => s === event.stage)) {
+          if (event.evidence) report.evidence = evidence(event.evidence);
           onStage?.(event.stage as Stage);
         } else if (event.type === "waiting") {
           report.evidence = evidence(event.evidence);
@@ -172,6 +179,8 @@ export async function capture(
           const completeness =
             report.mode === "visible" ||
             fields.tail ||
+            fields.historyPartial ||
+            fields.unassignedWriting ||
             messages.some((m) => m.omissions?.length) ||
             (fields.expected && fields.expected !== messages.length)
               ? "partial"
@@ -179,6 +188,7 @@ export async function capture(
           report.completeness = completeness;
           const data: Capture = {
             ...fields,
+            historyPartial: report.mode === "visible" ? true : fields.historyPartial,
             branchVerified:
               event.branchVerified === true &&
               report.mode === "auto" &&

@@ -1,3 +1,4 @@
+import { traceEvent } from "./trace.ts";
 import { waitForTurns } from "./readiness.ts";
 import { normalize, markdown } from "../archive/model.ts";
 import { captureBudget, readTurn, sourceFields } from "./fields.ts";
@@ -86,6 +87,7 @@ import { progressCard } from "./progress.ts";
     let progress;
     const timeout = setTimeout(() => fail("timeout"), 180_000);
     const attempts = [];
+    const trace = [];
     let waited = false;
     const streaming = () =>
       Boolean(
@@ -95,6 +97,7 @@ import { progressCard } from "./progress.ts";
       );
     const evidence = () => ({
       attempts,
+      trace,
       ready: document.readyState,
       hidden: document.hidden,
       streaming: streaming(),
@@ -154,6 +157,10 @@ import { progressCard } from "./progress.ts";
           model: result.model,
           modelName: result.modelName,
           language: result.language,
+          unassignedWriting: result.unassignedWriting === true,
+          historyPartial: result.historyPartial === true,
+          projectName: result.projectName,
+          metadataSource: result.metadataSource,
           evidence: evidence()
         });
         cleanup();
@@ -198,8 +205,16 @@ import { progressCard } from "./progress.ts";
             onStage: (stage) => {
               if (!closed) {
                 progress.stage(stage);
-                port.postMessage({ type: "stage", stage });
+                port.postMessage({ type: "stage", stage, evidence: evidence() });
               }
+            },
+            onTrace: (value) => {
+              if (closed || trace.length >= 32) return;
+              const record = traceEvent(value);
+              if (!record) return;
+              trace.push(record);
+              // A first response can precede a navigation or an interrupted read.
+              // Include the bounded trace with the next stage or final event.
             },
             onAttempt: (step) => {
               if (attempts.length < 8) attempts.push(step);

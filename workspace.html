@@ -83,8 +83,19 @@
             ><button class="quiet" id="diagnostics">Copy diagnostics</button>
           </div>
           <p id="quality"></p>
+          <section id="writingWarning" hidden>
+            <strong>Check missing document text</strong>
+            <div class="row tools" id="writingJumps"></div>
+            <p>
+              Open the affected Writing Blocks on the source page, allow edits to save, then retry
+              full history. You can also compare a local ChatGPT export. Turn counts alone cannot
+              verify the document text.
+            </p>
+          </section>
           <details id="captureReport">
             <summary>Capture report &amp; recovery</summary>
+            <p id="strategyNote"></p>
+            <ol id="strategyTrail"></ol>
             <dl id="reportGrid"></dl>
             <p id="historyHint"></p>
             <div class="row tools">

@@ -52,6 +52,8 @@ export async function normalize(data: Capture, options: Choices, now = new Date(
   );
   const rows = data.messages.filter((_, index) => options.selected.has(index));
   const report = coverage(data, rows);
+  const source =
+    (["state", "dom", "api", "page", "file"] as const).find((v) => v === data.source) ?? null;
   const messages = [];
   for (const [index, m] of data.messages.entries()) {
     if (!options.selected.has(index)) continue;
@@ -66,6 +68,10 @@ export async function normalize(data: Capture, options: Choices, now = new Date(
       model: role === "assistant" && m.model ? clean(m.model) : null,
       modelName: role === "assistant" && m.modelName ? clean(m.modelName) : null,
       timestamp: timestamp(m.timestamp),
+      metadataSource:
+        timestamp(m.timestamp) || (role === "assistant" && (m.model || m.modelName))
+          ? (m.metadataSource ?? source)
+          : null,
       blocks: blocks(m, clean),
       ...(m.attachments?.length
         ? {
@@ -102,6 +108,16 @@ export async function normalize(data: Capture, options: Choices, now = new Date(
     title,
     sourceUrl: clean(url),
     ...dates(data),
+    providerProject: data.projectName ? clean(data.projectName) : null,
+    metadataSource:
+      data.createdAt ||
+      data.modifiedAt ||
+      data.model ||
+      data.modelName ||
+      data.projectName ||
+      data.language
+        ? (data.metadataSource ?? source)
+        : null,
     language: languageTag(data.language),
     model: data.model ? clean(data.model) : null,
     modelName: data.modelName ? clean(data.modelName) : null,
@@ -178,6 +194,12 @@ export function markdown(c: Conversation, info = true) {
     original_title: c.originalTitle,
     provider: c.provider,
     provider_name: c.providerName,
+    provider_project: c.providerProject,
+    metadata_source: c.metadataSource,
+    writing_blocks: c.coverage.writingBlocks,
+    missing_writing_turns: c.coverage.missingWritingTurns,
+    unassigned_writing: c.coverage.unassignedWriting,
+    missing_citation_turns: c.coverage.missingCitationTurns,
     conversation_id: c.conversationId,
     model: c.model,
     model_name: c.modelName,
@@ -218,6 +240,9 @@ export function markdown(c: Conversation, info = true) {
             "",
             "- **AI platform** · " + c.providerName,
             "- **Models** · " + singleLine(display),
+            ...(c.providerProject
+              ? ["- **Provider project** · " + singleLine(c.providerProject)]
+              : []),
             "- **Created** · " + readableDate(c.createdAt, c.createdAtSource),
             "- **Last modified** · " + readableDate(c.modifiedAt, c.modifiedAtSource),
             "- **Exported** · " + c.exportedAt,
@@ -229,6 +254,14 @@ export function markdown(c: Conversation, info = true) {
       c.extraction.redacted ? "Credential redaction enabled." : "",
       c.coverage.attachments ? "Attachment references only. Original files are not included." : "",
       c.coverage.omissions.length ? "Known omissions · " + c.coverage.omissions.join(", ") : "",
+      c.coverage.unassignedWriting
+        ? "A Writing Block had no verified message association. Review the original."
+        : "",
+      c.coverage.missingWritingTurns
+        ? "Missing or unresolved Writing Block content in " +
+          c.coverage.missingWritingTurns +
+          " message(s)."
+        : "",
       note.project ? "Project · " + singleLine(note.project) : "",
       note.notes ? "## Archive notes\n\n" + note.notes : "",
       ...c.messages.map((m) =>

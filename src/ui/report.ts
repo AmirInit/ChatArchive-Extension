@@ -4,7 +4,7 @@ import { getPlatformById } from "../core/platforms.ts";
 import { openWorkspace } from "./launch.ts";
 import { el, on } from "./dom.ts";
 
-export function showReport(data: Capture, id: number) {
+export function showReport(data: Capture, id: number, jump: (index: number) => void) {
   const info = coverage(data);
   const estimate = dates(data);
   const target = el("reportGrid");
@@ -31,16 +31,79 @@ export function showReport(data: Capture, id: number) {
   field("Branch verified", info.branchVerified ? "Yes" : "No");
   field("Other branches", number(info.alternateBranches));
   field("Rich blocks", info.richBlocks + " detected · " + info.writingBlocks + " writing");
+  field("Unresolved writing", info.missingWritingTurns + " affected messages");
+  field("Missing citations", info.missingCitationTurns + " affected messages");
   field("Known omissions", info.omissions.join(", ") || "None detected · fidelity unverified");
   field("File references", info.attachments + " · originals not downloaded");
   field("Platform", name + " · " + data.strategy);
+  field("Provider project", data.projectName ?? "Unknown");
   field("Language", data.language ?? "Unknown");
+  const source = data.metadataSource ?? data.source;
+  field(
+    "Metadata evidence",
+    data.createdAt ||
+      data.modifiedAt ||
+      data.projectName ||
+      data.model ||
+      data.modelName ||
+      data.language
+      ? source + " · explicit fields"
+      : "No conversation metadata exposed"
+  );
+  field(
+    "Model evidence",
+    info.modeled +
+      " messages with a model ID" +
+      (info.modeled ? " · " : "") +
+      [
+        ...new Set(data.messages.filter((m) => m.model).map((m) => m.metadataSource ?? data.source))
+      ].join(", ")
+  );
+  field(
+    "Date evidence",
+    [estimate.createdAtSource ?? "unknown", estimate.modifiedAtSource ?? "unknown"].join(" / ")
+  );
+  if (
+    !data.createdAt ||
+    !data.modifiedAt ||
+    info.timestamps < data.messages.length ||
+    !models.length
+  )
+    field(
+      "Unavailable fields",
+      data.source === "dom"
+        ? "The page may omit dates and model names. A current model selection is not historical evidence."
+        : "The selected data did not expose every date or model. Only verified endpoints support inferred dates."
+    );
   field("Reported models", models.join(", ") || data.modelName || data.model || "Unknown");
   field("Message timestamps", info.timestamps + " of " + data.messages.length);
   field("Created", time(estimate.createdAt, estimate.createdAtSource));
   field("Last modified", time(estimate.modifiedAt, estimate.modifiedAtSource));
   const warnings = [];
-  if (info.tail || !info.startVerified)
+  if (info.unassignedWriting) {
+    warnings.push("A Writing Block could not be linked to a verified message.");
+    el("writingWarning").hidden = false;
+  }
+  if (info.missingWritingTurns) {
+    warnings.push(
+      "Writing Block text may be missing in " +
+        info.missingWritingTurns +
+        " message(s). Check the affected turns before saving."
+    );
+    el("writingWarning").hidden = false;
+    const jumps = el("writingJumps");
+    for (const [index, row] of data.messages.entries()) {
+      if (!row.omissions?.includes("writing")) continue;
+      if (jumps.childElementCount >= 24) break;
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "quiet";
+      link.textContent = "Turn " + (index + 1);
+      link.onclick = () => jump(index);
+      jumps.append(link);
+    }
+  }
+  if (info.tail || (!info.startVerified && data.completeness !== "unverified"))
     warnings.push("This may be only the end of the conversation. Check the first and last turns.");
   if (info.missingCount) warnings.push(info.missingCount + " messages missing.");
   if (info.omissions.length)

@@ -57,7 +57,8 @@ export function coverage(data: Capture, rows: readonly CaptureMessage[] = data.m
     subset ||
     data.tail ||
     missingCount ||
-    (data.completeness === "partial" && !data.branchVerified)
+    data.historyPartial ||
+    (data.completeness === "partial" && !data.branchVerified && data.historyPartial !== false)
   );
   const branch =
     !partial &&
@@ -69,10 +70,13 @@ export function coverage(data: Capture, rows: readonly CaptureMessage[] = data.m
   let attachments = 0,
     richBlocks = 0,
     writingBlocks = 0,
+    missingWritingTurns = 0,
+    missingCitationTurns = 0,
     characters = 0,
     timestamps = 0,
     modeled = 0;
   const omissions = new Set<string>();
+  if (data.unassignedWriting) omissions.add("writing");
   for (const row of rows) {
     characters += row.content.length;
     attachments += row.attachments?.length ?? 0;
@@ -81,6 +85,8 @@ export function coverage(data: Capture, rows: readonly CaptureMessage[] = data.m
       if (segment.kind === "writing") writingBlocks++;
     }
     for (const code of row.omissions ?? []) omissions.add(code);
+    if (row.omissions?.includes("writing")) missingWritingTurns++;
+    if (row.omissions?.includes("citation")) missingCitationTurns++;
     if (timestamp(row.timestamp)) timestamps++;
     if (row.model) modeled++;
   }
@@ -103,6 +109,9 @@ export function coverage(data: Capture, rows: readonly CaptureMessage[] = data.m
     richCoverage: omissions.size ? "omissions" : richBlocks ? "captured" : "unknown",
     richBlocks,
     writingBlocks,
+    missingWritingTurns,
+    unassignedWriting: data.unassignedWriting === true,
+    missingCitationTurns,
     characters,
     attachments,
     attachmentCoverage: attachments ? "references-only" : "unknown",

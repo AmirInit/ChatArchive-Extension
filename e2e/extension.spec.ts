@@ -894,7 +894,12 @@ test("ChatGPT Project full history and local export both restore the same 30 tur
       models: online.models,
       language: online.language
     });
-    expect(offline.messages).toEqual(online.messages);
+    expect(online.metadataSource).toBe("api");
+    expect(offline.metadataSource).toBe("file");
+    expect(online.messages.every((message) => message.metadataSource === "api")).toBe(true);
+    expect(offline.messages).toEqual(
+      online.messages.map((message) => ({ ...message, metadataSource: "file" }))
+    );
     expect(offline.coverage).toEqual(online.coverage);
     expect(reads).toEqual(expectedReads);
     expect(errors).toEqual([]);
@@ -990,3 +995,125 @@ test("a page-only toolbar capture never opens a ChatGPT session", async () => {
     await context.close();
   }
 });
+
+// Same history, independent evidence for body fidelity, HTTP and model provenance.
+for (const method of ["structured", "rendered", "unavailable"] as const) {
+  test("Project 34 turns and eight document surfaces · " + method, async () => {
+    const context = await isolated(dist);
+    try {
+      const expected: string[] = [],
+        turns: string[] = [];
+      const mapping: Record<string, unknown> = { root: { parent: null } };
+      for (let n = 1; n <= 34; n++) {
+        const id = "row-" + n,
+          role = n % 2 ? "user" : "assistant";
+        const writing = n === 34 || (n % 4 === 0 && n !== 32);
+        const prompt =
+          "  ## Task " +
+          n +
+          "\n\n````markdown\n```js\n    function preserve() {}\n```\n````\n\n  آخرین خط\n";
+        const body = "Turn " + n;
+        const markup = writing
+          ? '<section data-testid="writing-block-container"><div data-testid="writing-block-header-surface">Writing<button>Copy</button></div><div class="writing-block-editor"><div class="ProseMirror" contenteditable="true" data-writing-block-fullscreen-editor-region="true">' +
+            (method === "rendered" ? prompt : "") +
+            "</div></div></section>"
+          : body;
+        expected.push(writing ? prompt : body);
+        turns.push(
+          `<div data-content-search-unit-key="a:${n}:${role}" data-content-search-message-ids='["${id}"]'>${markup}</div>`
+        );
+        mapping[id] = {
+          id,
+          parent: n === 1 ? "root" : "row-" + (n - 1),
+          message: {
+            id,
+            author: { role },
+            create_time: 1700000000 + n,
+            content: {
+              content_type: "text",
+              parts: [writing ? '<WritingBlock id="task">stale</WritingBlock>' : body]
+            },
+            metadata: {
+              ...(n % 2 ? {} : { model_slug: n === 2 ? "alpha" : "beta" }),
+              ...(writing ? { writing_blocks: { task: { content: prompt } } } : {})
+            }
+          }
+        };
+      }
+      const history = {
+        conversation_id: "example",
+        current_node: "row-34",
+        mapping,
+        project_name: "Sample workspace",
+        language: "fa",
+        create_time: 1700000000,
+        update_time: 1700000034
+      };
+      const reads = await projectFixture(
+        context,
+        turns.join(""),
+        method === "structured" ? history : null
+      );
+      const errors: string[] = [];
+      const { page } = await quickArchive(context, projectUrl, "ChatGPT", errors);
+      await expect(page.locator("#summary")).toHaveText("34 of 34 selected");
+      await page.locator("#captureReport summary").click();
+      const report = JSON.parse((await page.locator("#reportDetails").textContent())!);
+      expect(report.authentication).toBe("available");
+      expect(report.trace).toContainEqual({ step: "session", outcome: "ok", status: 200 });
+      expect(report.trace.at(-1)).toMatchObject({
+        step: "selection",
+        reason: method === "structured" ? "api" : "dom",
+        count: 34
+      });
+      expect(report.strategy).toEqual(method === "structured" ? "chatgpt-api" : "chatgpt-turns");
+      expect(JSON.stringify(report)).not.toMatch(
+        /row-|offline-placeholder|preserve|Sample workspace|alpha|beta|example|https|17000000/
+      );
+      await expect(page.locator("#strategyTrail")).toContainText(
+        method === "structured" ? "detail · ok · HTTP 200" : "detail · failed · HTTP 401"
+      );
+      const doc = await downloadArchive(page);
+      expect(doc.messages.map((row) => row.role)).toEqual(
+        Array.from({ length: 34 }, (_, i) => (i % 2 ? "assistant" : "user"))
+      );
+      expect(doc.messages.map((row) => row.id)).toEqual(
+        Array.from({ length: 34 }, (_, i) => "row-" + (i + 1))
+      );
+      expect(reads).toEqual(expectedReads);
+      expect(doc.coverage.writingBlocks).toBe(method === "unavailable" ? 0 : 8);
+      if (method === "structured") {
+        expect(doc.providerProject).toEqual("Sample workspace");
+        expect(doc.models).toEqual(["alpha", "beta"]);
+        expect(doc.metadataSource).toBe("api");
+        expect(doc.coverage.timestamps).toBe(34);
+        expect(doc.createdAt).toEqual("2023-11-14T22:13:20.000Z");
+        expect(doc.modifiedAt).toEqual("2023-11-14T22:13:54.000Z");
+      } else {
+        expect(doc.models).toEqual([]);
+        expect(doc.createdAt).toBeNull();
+        expect(doc.modifiedAt).toBeNull();
+        expect(doc.metadataSource).toBeNull();
+      }
+      if (method === "unavailable") {
+        expect(doc.coverage.missingWritingTurns).toBe(8);
+        expect(doc.coverage.omissions).toContain("writing");
+        expect(doc.extraction.completeness).toBe("partial");
+        expect(report.coverage.missingWritingTurns).toBe(8);
+        await expect(page.locator("#writingWarning")).toBeVisible();
+        await expect(page.locator("#writingJumps button")).toHaveCount(8);
+        await page.locator("#writingJumps button").last().click();
+        await expect(page.locator("#messages article").last()).toBeFocused();
+        await expect(page.locator("#page")).toHaveText("2 / 2");
+      } else {
+        expect(doc.messages.map((row) => row.blocks.map((b) => b.text).join(""))).toEqual(expected);
+        expect(doc.coverage.missingWritingTurns).toBe(0);
+        expect(doc.coverage.omissions).not.toContain("writing");
+        await expect(page.locator("#writingWarning")).toBeHidden();
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+}

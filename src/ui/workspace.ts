@@ -129,7 +129,7 @@ async function init() {
   }
   const labels = {
     complete: "Complete",
-    branch: "Selected branch complete",
+    branch: "Selected branch verified",
     partial: "Partial capture",
     unverified: "Unverified history"
   };
@@ -139,16 +139,16 @@ async function init() {
     labels[data.completeness] +
     ". " +
     (data.completeness === "unverified"
-      ? "Earlier turns may be missing. Check the first and last message."
+      ? "Check the first and last turns against the source."
       : data.completeness === "partial"
-        ? "Saved as a separate snapshot."
+        ? "GitHub will save a separate snapshot."
         : data.completeness === "branch"
           ? "Other branches are not included."
           : "") +
     (sourceIdentity(data).conversationId
       ? ""
       : " No stable provider ID. Changes create new snapshots.");
-  showReport(data, id);
+  showReport(data, id, jump);
   let visible = Array.from(rows.keys());
   const pageSize = 30;
   let page = 0;
@@ -162,6 +162,7 @@ async function init() {
       data.title,
       data.model ?? "",
       data.modelName ?? "",
+      data.projectName ?? "",
       ...["title", "tags", "project", "notes"].map((key) => field(key).value)
     ].some((s) => scan(s).length);
     el("risk").dataset.flagged = String(Boolean(affected.length || metadata));
@@ -244,20 +245,20 @@ async function init() {
     });
   }
   let timer: number;
-  function endpoint(last: boolean) {
+  function jump(index: number) {
     window.clearTimeout(timer);
     field("search").value = "";
     visible = Array.from(rows.keys());
-    page = last ? Math.floor((rows.length - 1) / pageSize) : 0;
+    page = Math.floor(index / pageSize);
     render();
     const item = el("messages").querySelector<HTMLElement>(
-      last ? "article:last-child" : "article:first-child"
+      "article:nth-child(" + ((index % pageSize) + 1) + ")"
     );
     item?.focus();
     item?.scrollIntoView({ block: "start" });
   }
-  on("firstTurn", () => endpoint(false));
-  on("lastTurn", () => endpoint(true));
+  on("firstTurn", () => jump(0));
+  on("lastTurn", () => jump(rows.length - 1));
   field("search").oninput = () => {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {

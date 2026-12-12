@@ -1,3 +1,4 @@
+import { readTrace, sessionAvailability } from "./trace.ts";
 import type { Coverage } from "../archive/coverage.ts";
 import { getPlatformById } from "../core/platforms.ts";
 
@@ -74,8 +75,10 @@ export function evidence(raw: unknown) {
         return source && outcome ? [{ source, outcome, count: count(step.count) }] : [];
       })
     : [];
+  const trace = readTrace(input.trace);
   return {
     attempts,
+    ...(trace.length ? { trace, authentication: sessionAvailability(trace) } : {}),
     ready: pick(input.ready, ["loading", "interactive", "complete"] as const),
     hidden: input.hidden === true,
     streaming: input.streaming === true,
@@ -128,6 +131,9 @@ export function diagnosticText(report: Report) {
                 report.coverage.missingCount == null ? null : count(report.coverage.missingCount),
               tail: report.coverage.tail === true,
               writingBlocks: count(report.coverage.writingBlocks),
+              unassignedWriting: report.coverage.unassignedWriting === true,
+              missingWritingTurns: count(report.coverage.missingWritingTurns),
+              missingCitationTurns: count(report.coverage.missingCitationTurns),
               richBlocks: count(report.coverage.richBlocks),
               omittedKinds: count(report.coverage.omissions?.length),
               attachmentReferences: count(report.coverage.attachments),

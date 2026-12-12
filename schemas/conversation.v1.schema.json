@@ -323,9 +323,20 @@
                 "truncated",
                 "artifact",
                 "canvas",
-                "summary"
+                "summary",
+                "citation"
               ]
             }
+          },
+          "metadataSource": {
+            "enum": [
+              null,
+              "api",
+              "state",
+              "dom",
+              "file",
+              "page"
+            ]
           }
         }
       },
@@ -481,9 +492,21 @@
               "truncated",
               "artifact",
               "canvas",
-              "summary"
+              "summary",
+              "citation"
             ]
           }
+        },
+        "missingWritingTurns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missingCitationTurns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unassignedWriting": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -505,6 +528,22 @@
         "richCoverage",
         "attachmentCoverage",
         "omissions"
+      ]
+    },
+    "providerProject": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "metadataSource": {
+      "enum": [
+        null,
+        "api",
+        "state",
+        "dom",
+        "file",
+        "page"
       ]
     }
   }
