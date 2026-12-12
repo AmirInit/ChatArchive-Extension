@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.1.0 · Prerelease · 2026-12-12
+
+- Recover turns on newer ChatGPT Project, Claude, Gemini and Perplexity layouts. Check for hidden branches, stale state, repeated windows with gaps and short answers.
+- Start capture with the source in front. Retry once after a bounded content wait without repeating a provider request. Stop on same-document conversation changes.
+- Add a recovery panel with automatic retry, a DOM-only reader, partial mounted snapshots, source navigation and allowlisted diagnostics.
+- Validate a real extension reload and reacquisition of an open synthetic conversation in an isolated Chromium profile. Add regression cases for delayed hydration, cancellation and private GitHub confirmation.
+- Publish annotated tags through validated prereleases with a deterministic ZIP and SHA-256 checksum. Installation remains manual.
+
+The recovery options and diagnostics are backward-compatible additions, hence a minor version. Settings v2 and archive v1 remain compatible. Live provider and destination acceptance is outstanding. See the [release notes](docs/releases/2.1.0.md).
+
 ## 2.0.0 · Manual installation candidate
 
 - Replace the popup-bound flow with on-demand capture, title and selection review, themes, Unicode filenames, search and status-specific exports.

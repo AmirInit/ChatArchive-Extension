@@ -1,0 +1,122 @@
+name: Publish GitHub prerelease
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: chatarchive-prerelease
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    # Only the canonical repository can publish. Ignore deletions and tag updates.
+    if: github.repository_id == '1494136346' && github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      object: ${{ steps.pin.outputs.object }}
+    steps:
+      - name: Pin the new annotated tag at the tip of main
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_SHA: ${{ github.event.after }}
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          api="repos/$GITHUB_REPOSITORY/git"
+          object=$(gh api "$api/ref/tags/$GITHUB_REF_NAME" --jq 'select(.object.type == "tag") | .object.sha')
+          [[ "$object" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$PUSH_SHA" == "$GITHUB_SHA" || "$PUSH_SHA" == "$object" ]]
+          gh api "$api/tags/$object" | jq -e --arg tag "$GITHUB_REF_NAME" --arg commit "$GITHUB_SHA" \
+            '.tag == $tag and .object.type == "commit" and .object.sha == $commit' >/dev/null
+          main=$(gh api "$api/ref/heads/main" --jq .object.sha)
+          [[ "$main" == "$GITHUB_SHA" ]]
+          echo "object=$object" >> "$GITHUB_OUTPUT"
+
+  validate:
+    needs: tag
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release.yml
+
+  publish:
+    needs: [tag, validate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # No source checkout, install, build or execution of downloaded files in this job.
+      - name: Download this run's validated candidate by immutable ID
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact_id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: candidate
+      - name: Verify the two assets and publish a new prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA256: ${{ needs.validate.outputs.sha256 }}
+          TAG_OBJECT: ${{ needs.tag.outputs.object }}
+        shell: python3 -I {0}
+        run: |
+          import hashlib, json, os, pathlib, re, subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["GITHUB_REF_NAME"]
+          commit = os.environ["GITHUB_SHA"]
+          tag_object = os.environ["TAG_OBJECT"]
+          candidate = pathlib.Path("candidate")
+
+          def require(condition, reason):
+              if not condition:
+                  raise SystemExit(reason)
+
+          def api(path, *args):
+              return subprocess.check_output(["gh", "api", f"repos/{repo}/{path}", *args])
+
+          def ref(name):
+              return json.loads(api("git/ref/" + name))["object"]["sha"]
+
+          require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag), "Invalid version tag")
+          version = tag[1:]
+          archive = candidate / f"chatarchive-{version}.zip"
+          checksum = candidate / (archive.name + ".sha256")
+          require(set(candidate.iterdir()) == {archive, checksum}, "Unexpected asset inventory")
+          for path in (archive, checksum):
+              require(path.is_file() and not path.is_symlink(), "Invalid asset type")
+          digest = hashlib.file_digest(archive.open("rb"), "sha256").hexdigest()
+          require(digest == os.environ["EXPECTED_SHA256"], "Build digest mismatch")
+          require(checksum.read_bytes() == f"{digest}  {archive.name}\n".encode(), "Noncanonical checksum")
+
+          notes = api(f"contents/docs/releases/{version}.md?ref={commit}", "-H", "Accept: application/vnd.github.raw+json")
+          require(notes.strip(), "Missing release notes")
+          pages = json.loads(api("releases?per_page=100", "--paginate", "--slurp"))
+          for page in pages:
+              for release in page:
+                  name = release["tag_name"]
+                  if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", name):
+                      require(tuple(map(int, name[1:].split("."))) < tuple(map(int, version.split("."))),
+                              "A release already exists for this or a newer version")
+
+          require(ref("heads/main") == commit, "main has advanced")
+          require(ref("tags/" + tag) == tag_object, "Release tag changed")
+          subprocess.run([
+              "gh", "release", "create", tag, str(archive), str(checksum),
+              "--repo", repo, "--verify-tag", "--prerelease", "--latest=false",
+              "--title", f"ChatArchive {tag} (prerelease)", "--notes-file", "-"
+          ], input=notes, check=True)
+          require(ref("tags/" + tag) == tag_object, "Release tag changed during publication")
+          published = json.loads(api("releases/tags/" + tag))
+          require(published["prerelease"] and not published["draft"], "Publication unconfirmed")
+          stored = {a["name"]: a["digest"] for a in published["assets"] if a["state"] == "uploaded"}
+          require(stored == {archive.name: "sha256:" + digest,
+                             checksum.name: "sha256:" + hashlib.sha256(checksum.read_bytes()).hexdigest()},
+                  "Uploaded asset verification failed")

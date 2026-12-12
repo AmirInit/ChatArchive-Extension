@@ -1,36 +1,163 @@
-# ChatArchive Extension
+<p align="center">
+  <img src="assets/mark.svg" width="72" alt="">
+</p>
 
-<img src="assets/mark.svg" width="72" alt="ChatArchive">
+<h1 align="center">ChatArchive Extension</h1>
 
-Keep a readable copy of an AI conversation on your device or commit it to a private GitHub repository. Inspect the captured turns, edit the title, select excerpts and check the archive paths before anything is published. The files work independently of the extension.
+<p align="center"><strong>Save AI conversations as Markdown and JSON, locally or in a private GitHub repository.</strong></p>
 
-**2.0.0 manual installation candidate.** [Install or update](docs/installation.md) · [Connect GitHub](docs/github-integration.md) · [Provider coverage](docs/provider-support.md) · [Verification status](docs/project-status.md)
+<p align="center">
+  <a href="https://github.com/AmirInit/ChatArchive-Extension/actions/workflows/ci.yml"><img alt="Continuous integration on main" src="https://github.com/AmirInit/ChatArchive-Extension/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="CHANGELOG.md"><img alt="Version 2.1.0 prerelease" src="https://img.shields.io/badge/2.1.0-prerelease-5146b9"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-087965"></a>
+</p>
 
-## Start locally
+<p align="center">
+  <a href="#install-in-vivaldi">Install</a> ·
+  <a href="#save-to-a-private-github-repository">Connect GitHub</a> ·
+  <a href="docs/provider-support.md">Provider coverage</a> ·
+  <a href="docs/installation.md">Update or roll back</a>
+</p>
 
-1. Build with Node 24 and Python 3. Run `npm ci --ignore-scripts` and `npm run package:extension`.
-2. Open `vivaldi://extensions`, enable Developer Mode, choose **Load unpacked** and select `dist/`. The repository root contains development inputs and is unsuitable for installation.
-3. Open a supported conversation. Click **ChatArchive → Quick Archive** or use **Alt+Shift+A** if assigned. Leave the source and review tabs open.
-4. Check the first and last message, capture status and selection. Change the title or add your own project, tags and notes. Choose **This device** and download Markdown, JSON, both files, Obsidian Markdown, text, CSV, offline HTML, a Context Bundle or a print-to-PDF view.
+Pick up a project in another assistant, keep a record of technical decisions or save just the replies you want to revisit. ChatArchive lets you inspect the conversation before saving it in files you can read with any text editor.
 
-Search filters the preview. Selection buttons apply to the entire capture. **Stop & review** requests a partial result. **Cancel** discards the stream. **Copy diagnostics** returns a short report without conversation text, titles or URLs.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workspace-dark.png">
+  <img src="docs/images/workspace.png" alt="ChatArchive review workspace with a synthetic conversation about offline maps, message selection and local export options">
+</picture>
 
-## Optional private GitHub destination
+**Local by default.** The extension runs on demand in the tab you choose. It needs no ChatArchive account or backend, sends no telemetry and works without GitHub.
 
-Choose **GitHub · private only**. Configure a repository, approved root and a fine-grained token restricted to that repository. Allow Contents read/write and Metadata read-only. Browse folders or type a new relative path. Save the default destination for future exports. Review the files and commit message, then confirm. No CLI, local server or companion account is required.
+## Install in Vivaldi
 
-The [GitHub guide](docs/github-integration.md) explains reconnection, index recovery, concurrency, protected branches and size limits. A private repo can retain secrets in history. Review every selection. The sensitive-pattern check is heuristic. Redaction applies to the prepared copy.
+1. Download the ZIP and matching `.sha256` file from [the 2.1.0 prerelease](https://github.com/AmirInit/ChatArchive-Extension/releases/tag/v2.1.0), or [build from source](#build-and-test). Check the version and revision before installing.
+2. On Linux, run `sha256sum --check chatarchive-2.1.0.zip.sha256` beside the ZIP. Extract the verified package to an empty folder you can keep at a stable path.
+3. Open `vivaldi://extensions`, enable **Developer Mode** and select **Load unpacked**. Choose the extracted folder containing `manifest.json`. For a source build, choose `dist/`.
+4. Pin ChatArchive to the toolbar. Check **Quick Archive** in `vivaldi://extensions/shortcuts`. Some profiles leave the suggested shortcut unassigned.
 
-## What survives
+**Updates are manual.** Keep the previous package and finish pending exports. Verify the new package, close the browser and replace the unpacked folder at the **same path**. Reload the existing extension card and check its ID and settings. To roll back, restore the previous folder at that path with the browser closed. [Detailed instructions and compatibility notes](docs/installation.md)
 
-- Markdown for ordinary editors and GitHub, JSON for ordered content and metadata, SHA-256 integrity checks and a recoverable index for GitHub updates.
-- Selected branches, partial exports and unverified captures have distinct storage paths. A DOM snapshot is never proof of complete history. File labels do not contain the binary files.
-- ChatGPT, Claude, Gemini and Perplexity have synthetic browser coverage. Eleven other adapters have varying fixture coverage. No live service compatibility is implied. See the [matrix](docs/provider-support.md).
+## Save your first conversation
 
-There is no telemetry, scheduled upload, all-site script or automatic updater. See [privacy](docs/privacy.md), [security](docs/security.md) and [archive format](docs/archive-format.md).
+1. Open a conversation and choose **ChatArchive → Quick Archive**. Keep the source and review tabs open. You can close the toolbar popup.
+2. Check the first and last messages, their order and the capture status. Edit the title, select messages and add optional tags, a project or notes.
+3. Review any sensitive information. Redaction changes the prepared copy. The scanner can miss secrets and personal details.
+4. Choose **This device**, select **Markdown + JSON** and download. Your browser may prompt for the second file.
 
-## Project
+| What you want to do | Choose |
+| --- | --- |
+| Read, search and edit the transcript | Markdown or plain text |
+| Preserve order, message IDs where available, source and annotations | JSON |
+| Hand off selected turns and your own notes to another assistant | Context Bundle, a local Markdown file |
+| Use an existing workflow | Obsidian Markdown, offline HTML, CSV or print to PDF |
 
-Independently maintained under [MIT](LICENSE), based on [Weiykong/ChatArchive](https://github.com/Weiykong/ChatArchive). Original copyright and history are retained. See [notices](THIRD_PARTY_NOTICES.md) and the [pinned reference audit](docs/reference-audit.md).
+A Context Bundle quotes the selected turns. It generates no summary and sends nothing to a model. Review the file before sharing it with another service.
 
-[Contributing](CONTRIBUTING.md) · [Development](docs/development.md) · [Architecture](docs/architecture.md) · [Measurements](docs/performance.md) · [Roadmap](docs/roadmap.md) · [Changes](CHANGELOG.md)
+## Inspect the capture
+
+| Provider | Evidence |
+| --- | --- |
+| ChatGPT, Claude, Gemini, Perplexity | Browser tests with synthetic conversations |
+| Copilot, Grok, DeepSeek | DOM fixtures or mocked provider responses |
+| HuggingChat, Kimi, Meta AI, Mistral, Phind, Poe, Qwen, You.com | Experimental adapters with limited synthetic coverage |
+
+**Signed-in provider behavior still needs live verification.** Provider layouts, lazy loading and hidden turns can change what the extension sees. The archive can include file labels but omits binary attachments.
+
+- **Selected branch** covers one path through a conversation. Other answers may exist.
+- **Unverified** means the extension could read messages but cannot confirm it found every turn.
+- **Partial** marks an excerpt, a limited capture or a detected gap.
+
+[Provider-specific evidence and limits](docs/provider-support.md)
+
+### If no messages appear
+
+Choose **Back to source**, wait for the conversation to finish loading and expand any hidden turns. Return to the workspace and choose a recovery option.
+
+- **Retry extraction** runs the automatic capture again.
+- **Read page** skips provider requests and embedded data. It can scroll to load earlier turns.
+- **Visible messages · partial** takes a snapshot of the messages the page currently holds, without scrolling.
+
+<details>
+  <summary>See the recovery options</summary>
+  <p align="center">
+    <img src="docs/images/recovery.png" width="650" alt="The recovery panel after an empty capture, with options to retry, return to the conversation, read the page or capture visible messages">
+  </p>
+</details>
+
+If the problem persists, inspect **Sanitized diagnostics** before using **Copy diagnostics**. Keep transcripts, account identifiers, URLs and cookies out of issue reports. [How capture failures are investigated](docs/extraction-research.md)
+
+## Save to a private GitHub repository
+
+1. Create a private repository with an initial commit. Choose a branch that allows direct commits.
+2. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) for **only that repository**. Set **Contents** to **Read and write** and keep **Metadata** at **Read-only**. Leave other permissions off.
+3. Choose **GitHub · private only** in the workspace. Open **Connection & access** and enter `owner/repository`, an approved archive root and the token. Select **Connect / test** and grant access to `api.github.com` when prompted.
+4. Select a branch. Browse existing folders or type a new path under the root. Bookmark frequent folders or set a default destination.
+5. Review the files, paths and commit message. Confirm to publish one commit and follow the returned links. No Git CLI is required.
+
+<p align="center">
+  <img src="docs/images/github-review.png" width="580" alt="Dark mode review of a proposed commit to a simulated private repository, with the branch, file paths and editable commit message">
+</p>
+
+The screenshots show the running extension with a synthetic conversation. GitHub responses are simulated. Authenticated publication still needs manual verification.
+
+### How an archive stays organized
+
+For example, saving both formats under `conversations/Design` writes a folder and an index record. Identifiers are shortened here.
+
+```text
+conversations/
+├── Design/
+│   └── Offline-maps--9171…-unverified/
+│       ├── conversation.md
+│       ├── conversation.json
+│       └── metadata.json
+└── archive-index/
+    └── 9171…-unverified.json
+```
+
+The index keeps an existing archive at its original path when you change the title. Unchanged exports skip the commit. Partial snapshots stay separate from other captures. For providers without a stable ID, changed content can create a new snapshot.
+
+Keep the index when moving the collection, and store hand edits outside the generated files. Check a downloaded archive folder against its metadata and SHA-256 checksums with `node scripts/verify.mjs /path/to/archive-folder` after installing the development dependencies.
+
+[GitHub configuration and recovery](docs/github-integration.md) · [Archive schema and SHA-256 verification](docs/archive-format.md)
+
+## Privacy and performance
+
+- The extension reads the selected tab. Some adapters request data from that provider using the current session. No all-tab broadcasts, polling or automatic backups run in the background.
+- A trusted extension page holds the GitHub token in browser session storage. Reconnect after restart or extension reload. Private Git hosting offers no end-to-end encryption, and sensitive files can persist in Git history.
+- The workspace pages long previews. A synthetic browser test checks all 3,000 messages in the downloaded JSON. A separate simulation checks that one tab and 3,000 tabs require the same targeted capture calls. Real high-tab-count resource use remains unmeasured.
+
+[Privacy](docs/privacy.md) · [Threat model](docs/security.md) · [Security reports](SECURITY.md) · [Performance tests](docs/performance.md)
+
+## Build and test
+
+Use Node.js 24, npm and Python 3. Run these commands from the repository root.
+
+```sh
+npm run check:version
+npm run check:secrets
+npm ci --ignore-scripts
+npm audit --audit-level=high
+npm run lint
+npm run typecheck
+npm test
+npm run package:extension
+```
+
+The build produces `dist/` and a versioned ZIP with its checksum in `artifacts/`. For browser tests, use a project-local Chromium download and isolated profiles.
+
+```sh
+export PLAYWRIGHT_BROWSERS_PATH="$PWD/.tools/browsers"
+node_modules/.bin/playwright install --no-remove --no-shell chromium
+npm run test:e2e
+```
+
+For maintainers, a new annotated version tag at the tip of `main` triggers the [prerelease workflow](.github/workflows/prerelease.yml). It checks the version, tests the extension and compares two builds before publishing the ZIP and checksum on GitHub. Browser installation stays manual.
+
+[Development and release checks](docs/development.md) · [Architecture](docs/architecture.md) · [Current verification status](docs/project-status.md)
+
+## Roadmap and contributions
+
+Priorities include better evidence of missing turns, richer attachment records and safer updates to existing archives. See the [roadmap](docs/roadmap.md) and [engineering backlog](docs/improvement-backlog.md). To help repair a provider, contribute a minimal synthetic example with the expected message order. Read the [contribution guide](CONTRIBUTING.md) first.
+
+ChatArchive is independently maintained under the [MIT license](LICENSE). It builds on [Weiykong/ChatArchive](https://github.com/Weiykong/ChatArchive), originally © 2026 Weiyuan Kong. [Third-party notices](THIRD_PARTY_NOTICES.md) · [Reference audit](docs/reference-audit.md)

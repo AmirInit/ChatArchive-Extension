@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ChatArchive",
   "description": "Review and save AI conversations locally or commit them to your private GitHub repository.",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "scripting", "storage", "clipboardWrite"],
   "optional_host_permissions": ["https://api.github.com/*"],
