@@ -1,3 +1,5 @@
+import { compressedGitHub, githubFiles } from "../archive/compress.ts";
+import { withZip } from "./compression.ts";
 import {
   connect,
   connected,
@@ -10,7 +12,7 @@ import { directory, ref, type Profile } from "../github/paths.ts";
 import { type Settings, type SavedProfile, profileKey, saveSettings } from "./settings.ts";
 import { el, field, link, on, status, problem } from "./dom.ts";
 import { scan } from "../archive/safety.ts";
-import { pack, type Conversation, type Format } from "../archive/model.ts";
+import { type Conversation, type Format } from "../archive/model.ts";
 
 export function repositories(settings: Settings, prepare: () => Promise<Conversation>) {
   const select = el<HTMLSelectElement>("profile");
@@ -228,8 +230,13 @@ export function repositories(settings: Settings, prepare: () => Promise<Conversa
       const target = profile();
       const folder = path();
       const p = saved()!;
+      const format = field("githubFormat").value as Format;
+      const zipped = field("githubZip").checked;
       const data = await prepare();
-      const archive = await pack(data, field("githubFormat").value as Format);
+      const prepared = zipped
+        ? await withZip((options) => compressedGitHub(data, format, options))
+        : null;
+      const archive = prepared?.result ?? (await githubFiles(data, format));
       const plan = await review(target, folder, archive);
       const same = plan.action === "unchanged";
       el("heading").textContent = same
@@ -239,6 +246,12 @@ export function repositories(settings: Settings, prepare: () => Promise<Conversa
           : "Create private archive";
       el("details").textContent =
         `${target.owner}/${target.repo} · ${target.branch} · ${data.messageCount} messages · ${archive.completeness} · ${data.extraction.redacted ? "redaction enabled" : "original text"}`;
+      el("details").append(
+        plan.storage === "zip" ? " · ZIP + readable metadata" : " · Individual files"
+      );
+      if (prepared && !same) el("details").append(" · " + prepared.stats);
+      if (same && zipped !== (plan.storage === "zip"))
+        el("details").append(" · Same content. Existing storage kept.");
       el("paths").textContent = plan.paths.join("\n");
       field("commit").value = `archive(${data.provider}): ${data.title.replace(/\s+/g, " ")}`.slice(
         0,

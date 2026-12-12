@@ -109,6 +109,12 @@
             <button id="firstTurn" class="quiet">↑ First message</button>
             <button id="lastTurn" class="quiet">↓ Last message</button>
           </div>
+          <div id="toolControls" class="row" hidden>
+            <label><input id="includeTools" type="checkbox" checked /> Include tool outputs</label>
+            <small id="toolCount"></small>
+            <button class="quiet" id="dialogue">Conversation only</button>
+            <button class="quiet" id="fullArchive">Full archive</button>
+          </div>
           <div class="row tools">
             <button id="all">All</button><button id="none">None</button
             ><button id="assistant">Assistant</button><button id="latest">Last reply</button
@@ -147,6 +153,25 @@
                 <option value="csv">CSV</option>
                 <option value="pdf">PDF · print</option>
               </select>
+              <label><input type="checkbox" id="compress" /> Compress archive (ZIP)</label>
+              <small id="localZipHint"></small>
+              <details id="originalPicker" hidden>
+                <summary>Include local originals</summary>
+                <small
+                  >Choose trusted copies matching unique file references in selected messages.
+                  Verify their names and contents. Local ZIP only. Original files bypass
+                  redaction.</small
+                >
+                <label for="originalFiles">PNG, JPEG, WebP, PDF, TXT, MD, CSV or JSON</label>
+                <input
+                  type="file"
+                  id="originalFiles"
+                  multiple
+                  accept=".png,.jpg,.jpeg,.webp,.pdf,.txt,.md,.csv,.json"
+                />
+                <small>8 MiB per file · 24 MiB total · up to 32 files</small>
+                <button class="quiet" id="clearOriginals">Clear files</button>
+              </details>
               <details>
                 <summary>File options</summary>
                 <label for="template">Filename template</label
@@ -229,6 +254,12 @@
                 <option value="md">Markdown</option>
                 <option value="json">JSON</option>
               </select>
+              <label><input type="checkbox" id="githubZip" /> Compress archive (ZIP)</label>
+              <small
+                >Opt in for this GitHub export. Git already compresses text. GitHub cannot search,
+                render or diff the contents of a ZIP directly. Metadata stays readable. No
+                encryption or automatic migration.</small
+              >
               <button class="quiet" id="default">Use as default destination</button>
             </div>
             <details id="preferences">
@@ -260,9 +291,10 @@
                 ><input type="checkbox" id="redact" /> Redact detected patterns in this copy</label
               >
               <small
-                >Heuristic checks can miss secrets. Inspect the preview. Binary attachments are not
-                included.</small
+                >Heuristic checks can miss secrets. Inspect the preview. Only explicitly chosen
+                local ZIP files can include originals.</small
               >
+              <output id="zipStats" hidden></output>
               <div id="localActions">
                 <button id="download" class="primary wide">Download</button
                 ><button id="copy" class="quiet wide">Copy Markdown</button>
@@ -278,6 +310,12 @@
         </aside>
       </div>
     </main>
+    <dialog id="packing" aria-labelledby="zipLabel">
+      <h2 id="zipLabel">Creating ZIP on this device</h2>
+      <p id="zipStage" role="status"></p>
+      <progress id="zipProgress" aria-label="Compressing and verifying archive"></progress>
+      <button id="cancelZip">Cancel</button>
+    </dialog>
     <dialog id="confirmation" aria-labelledby="heading">
       <h2 id="heading">Review commit</h2>
       <p id="details"></p>

@@ -30,10 +30,13 @@ export function showReport(data: Capture, id: number, jump: (index: number) => v
   field("Start verified", info.startVerified ? "Yes" : "No");
   field("Branch verified", info.branchVerified ? "Yes" : "No");
   field("Other branches", number(info.alternateBranches));
+  field("Rich content", info.richCoverage);
   field("Rich blocks", info.richBlocks + " detected · " + info.writingBlocks + " writing");
   field("Unresolved writing", info.missingWritingTurns + " affected messages");
+  field("Citations", info.missingCitationTurns ? "Missing sources" : "No known gaps · unverified");
   field("Missing citations", info.missingCitationTurns + " affected messages");
   field("Known omissions", info.omissions.join(", ") || "None detected · fidelity unverified");
+  field("Attachment coverage", info.attachmentCoverage);
   field("File references", info.attachments + " · originals not downloaded");
   field("Platform", name + " · " + data.strategy);
   field("Provider project", data.projectName ?? "Unknown");
@@ -108,7 +111,8 @@ export function showReport(data: Capture, id: number, jump: (index: number) => v
   if (info.missingCount) warnings.push(info.missingCount + " messages missing.");
   if (info.omissions.length)
     warnings.push("Unable to preserve some content · " + info.omissions.join(", ") + ".");
-  if (info.attachments) warnings.push("File references only. Original files are not included.");
+  if (info.attachments)
+    warnings.push("File references only. Add matching originals to a local ZIP if available.");
   el("quality").textContent += warnings.length ? " " + warnings.join(" ") : "";
   el("fileReview").hidden =
     data.provider !== "chatgpt" ||

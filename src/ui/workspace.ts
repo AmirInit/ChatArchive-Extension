@@ -1,3 +1,8 @@
+import { readableMarkdown } from "../archive/interactive.ts";
+import { compressedLocal } from "../archive/compress.ts";
+import { downloadBase, downloadBytes } from "../archive/local.ts";
+import { setupCompression, withZip } from "./compression.ts";
+import type { Format } from "../archive/model.ts";
 import { showReport } from "./report.ts";
 import { acquire } from "./recovery.ts";
 import {
@@ -8,7 +13,7 @@ import {
   type Conversation
 } from "../archive/model.ts";
 import { download, details, heading as messageHeading } from "../archive/local.ts";
-import { redact, scan, cleanLinks, hasSensitive } from "../archive/safety.ts";
+import { redact, scan, cleanLinks } from "../archive/safety.ts";
 import { inferRole } from "../core/conversation.ts";
 import { openWorkspace, theme } from "./launch.ts";
 import { readSettings, saveSettings } from "./settings.ts";
@@ -101,22 +106,32 @@ async function init() {
       project: field("project").value,
       redact: field("redact").checked
     });
-    if (field("destination").value === "github" && hasSensitive(result)) {
-      throw Error(
-        "Sensitive patterns remain. Enable redaction, narrow the selection or save locally."
-      );
-    }
     return result;
   };
   repositories(settings, prepare);
+  setupCompression();
 
   const rows = data.messages;
+  const tools = new Set<number>();
+  let toolBytes = 0;
+  const encoder = new TextEncoder();
   const findings = new Map<number, string[]>();
   for (const [index, row] of rows.entries()) {
+    const role = inferRole(row.author, "You");
+    if (role === "tool") {
+      tools.add(index);
+      toolBytes += encoder.encode(row.content).byteLength;
+    }
+    const projected =
+      role === "assistant" && !row.rich?.length
+        ? readableMarkdown(row.content, row.interactiveMarkdown)
+        : undefined;
     const matches = [
       ...new Set(
         [
           row.content,
+          projected !== row.content ? projected : undefined,
+          row.interactiveMarkdown,
           row.model,
           row.modelName,
           ...(row.attachments ?? []).map((f) => f.name)
@@ -127,6 +142,15 @@ async function init() {
     selected.add(index);
     if (index > 0 && index % 500 === 0) await new Promise((r) => setTimeout(r, 0));
   }
+  el("toolControls").hidden = !tools.size;
+  const toggleTools = field("includeTools");
+  toggleTools.onchange = () => {
+    for (const index of tools) {
+      if (toggleTools.checked) selected.add(index);
+      else selected.delete(index);
+    }
+    render();
+  };
   const labels = {
     complete: "Complete",
     branch: "Selected branch verified",
@@ -153,6 +177,16 @@ async function init() {
   const pageSize = 30;
   let page = 0;
   function count() {
+    const included = [...tools].filter((index) => selected.has(index)).length;
+    toggleTools.indeterminate = included > 0 && included < tools.size;
+    toggleTools.checked = included === tools.size;
+    el("toolCount").textContent =
+      included +
+      " of " +
+      tools.size +
+      " included · " +
+      toolBytes.toLocaleString("en-US") +
+      " bytes available";
     const subset = selected.size !== rows.length;
     el("summary").textContent =
       `${selected.size} of ${rows.length} selected${subset ? " · partial" : ""}`;
@@ -202,7 +236,11 @@ async function init() {
       );
       const content = document.createElement("pre");
       content.dir = "auto";
-      const text = cleanLinks(row.content);
+      const text = cleanLinks(
+        !row.rich?.length && inferRole(row.author, "You") === "assistant"
+          ? readableMarkdown(row.content, row.interactiveMarkdown)
+          : row.content
+      );
       content.textContent = field("redact").checked ? redact(text) : text;
       item.append(label, content);
       if (row.omissions?.length || row.attachments?.length) {
@@ -229,12 +267,14 @@ async function init() {
   }
   on("previous", () => move(-1));
   on("next", () => move(1));
-  for (const mode of ["all", "none", "assistant", "latest"]) {
+  for (const mode of ["all", "none", "assistant", "latest", "dialogue", "fullArchive"]) {
     on(mode, () => {
       selected.clear();
       for (let i = rows.length - 1; i >= 0; i--) {
         if (
           mode === "all" ||
+          mode === "fullArchive" ||
+          (mode === "dialogue" && inferRole(rows[i]!.author, "You") === "user") ||
           (mode !== "none" && inferRole(rows[i]!.author, "You") === "assistant")
         ) {
           selected.add(i);
@@ -278,6 +318,20 @@ async function init() {
   });
   on("download", async () => {
     const format = field("format").value;
+    if (field("compress").checked && ["md", "json", "both"].includes(format)) {
+      const files = Array.from(field("originalFiles").files ?? []);
+      const { result, stats } = await withZip(async (options) => {
+        const c = await prepare();
+        options.signal.throwIfAborted();
+        const bytes = await compressedLocal(c, format as Format, settings.metadata, files, options);
+        return { zipBytes: bytes, name: downloadBase(c, settings.template) + ".zip" };
+      });
+      downloadBytes(result.name, result.zipBytes);
+      status(
+        "Verified ZIP · " + stats + " · " + files.length + " local originals · Download requested."
+      );
+      return;
+    }
     const c = await prepare();
     if (format === "pdf") {
       print(c);

@@ -137,7 +137,8 @@ const tree = (path: string, sha: string) => ({
 function fakeRepository() {
   const state = {
     writes: [] as string[],
-    files: [] as { path: string; content: string }[],
+    files: [] as { path: string; content: string; sha?: string }[],
+    zip: Buffer.alloc(0),
     message: "",
     unsafe: false
   };
@@ -163,6 +164,17 @@ function fakeRepository() {
     ]);
     if (method === "GET" && read.has(endpoint)) return route.fulfill({ json: read.get(endpoint) });
     state.writes.push(method + " " + endpoint);
+    if (method === "POST" && endpoint === "/git/blobs") {
+      const { createHash } = await import("node:crypto");
+      const body = request.postDataJSON();
+      state.zip = Buffer.from(body.content, "base64");
+      state.unsafe ||= body.encoding !== "base64" || state.zip.toString("base64") !== body.content;
+      const sha = createHash("sha1")
+        .update("blob " + state.zip.length + "\0")
+        .update(state.zip)
+        .digest("hex");
+      return route.fulfill({ status: 201, json: { sha } });
+    }
     if (method === "POST" && endpoint === "/git/trees") {
       const body = request.postDataJSON();
       state.unsafe ||= body.base_tree !== hash("b");
@@ -1117,3 +1129,244 @@ for (const method of ["structured", "rendered", "unavailable"] as const) {
     }
   });
 }
+
+test("GitHub ZIP requires opt-in, redaction and confirmation before publishing one verified binary", async () => {
+  const { createHash } = await import("node:crypto");
+  const { execFileSync } = await import("node:child_process");
+  const copy = test.info().outputPath("zip-extension");
+  cpSync(dist, copy, { recursive: true });
+  const path = resolve(copy, "manifest.json");
+  const manifest = JSON.parse(readFileSync(path, "utf8"));
+  manifest.host_permissions = ["https://api.github.com/*"];
+  delete manifest.optional_host_permissions;
+  writeFileSync(path, JSON.stringify(manifest));
+
+  const context = await isolated(copy);
+  try {
+    const remote = fakeRepository();
+    await context.route(/^https?:/, (route) => route.abort());
+    await context.route("https://api.github.com/repos/" + repo + "**", remote.serve);
+    await context.route(sourceUrl, (route) =>
+      route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: readFileSync("tests/fixtures/chatgpt.html", "utf8").replace(
+          "Here is a plan.",
+          "Here is a plan. " + syntheticSecret
+        )
+      })
+    );
+    const errors: string[] = [];
+    const { page } = await quickArchive(context, sourceUrl, "ChatGPT", errors);
+    await expect(page.locator("#risk")).toContainText("Potential secrets");
+    await page.locator("#destination").selectOption("github");
+    if (!(await page.locator("#repo").isVisible()))
+      await page.locator("#connection summary").click();
+    await page.locator("#repo").fill(repo);
+    await page.locator("#token").fill(token);
+    await page.locator("#connect").click();
+    await expect(page.locator("#connected")).toHaveText("Session connected · private only");
+    await expect(page.locator("#githubZip")).not.toBeChecked();
+    await page.locator("#githubFormat").selectOption("both");
+    await page.locator("#githubZip").check();
+    await expect(page.locator("#github")).toContainText("cannot search, render or diff");
+    await page.locator("#review").click();
+    await expect(page.locator("#status")).toContainText("Sensitive patterns remain");
+    await expect(page.locator("#confirmation")).toBeHidden();
+    await page.locator("#redact").check();
+    await page.locator("#review").click();
+    const details = page.locator("#confirmation #details");
+    await expect(details).toContainText("redaction enabled");
+    await expect(details).toContainText("ZIP + readable metadata");
+    await expect(details).toContainText(/bytes → [\d,]+ bytes · [\d.]+% (?:saved|larger)/);
+    await expect(page.locator("#paths")).toContainText("conversation.zip");
+    await expect(page.locator("#paths")).not.toContainText(/conversation\.(md|json)/);
+    await page.locator("#back").click();
+    expect(remote.state.writes).toEqual([]);
+    await page.locator("#review").click();
+    await expect(page.locator("#publish")).toBeEnabled();
+    expect(remote.state.writes).toEqual([]);
+    await page.locator("#publish").click();
+    await expect(page.locator("#status")).toContainText("Saved on GitHub");
+    const { zip, unsafe, files, writes } = remote.state;
+    expect(unsafe).toBe(false);
+    expect(writes).toEqual([
+      "POST /git/blobs",
+      "POST /git/trees",
+      "POST /git/commits",
+      "PATCH /git/refs/heads/main"
+    ]);
+    expect(files).toHaveLength(3);
+    const binary = files.find((f) => f.path.endsWith("/conversation.zip"))!;
+    const metadata = JSON.parse(files.find((f) => f.path.endsWith("/metadata.json"))!.content);
+    const index = JSON.parse(files.find((f) => f.path.includes("/archive-index/"))!.content);
+    expect(binary.content).toBeUndefined();
+    const gitSha = createHash("sha1")
+      .update("blob " + zip.length + "\0")
+      .update(zip)
+      .digest("hex");
+    expect(binary.sha).toBe(gitSha);
+    expect(index.blobs["conversation.zip"]).toBe(gitSha);
+    expect(metadata.storage).toEqual({
+      format: "zip",
+      file: "conversation.zip",
+      sha256: createHash("sha256").update(zip).digest("hex"),
+      size: zip.length
+    });
+    const decoded = JSON.parse(
+      execFileSync(
+        "python3",
+        [
+          "-I",
+          "-c",
+          "import io, json, sys, zipfile\n" +
+            "with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:\n" +
+            "    assert z.testzip() is None and len(z.namelist()) == 3\n" +
+            "    print(json.dumps({n:z.read(n).decode() for n in z.namelist()}))"
+        ],
+        { input: zip, encoding: "utf8" }
+      )
+    );
+    expect(JSON.stringify({ decoded, files })).not.toContain(syntheticSecret);
+    expect(JSON.stringify({ decoded, files })).not.toContain(token);
+    expect(JSON.parse(decoded["metadata.json"]).checksums).toEqual(metadata.checksums);
+    for (const name of ["conversation.md", "conversation.json"]) {
+      expect(decoded[name]).toContain("Here is a plan. [REDACTED]");
+      expect(createHash("sha256").update(decoded[name]).digest("hex")).toBe(
+        metadata.checksums[name]
+      );
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("56-turn Project keeps eight documents, filters 16 tools and creates a portable ZIP with a local original", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const context = await isolated(dist);
+  try {
+    const mapping: Record<string, unknown> = { root: { parent: null } };
+    const roles: string[] = [];
+    const documents: string[] = [];
+    const file = "نمونه.md";
+    const bytes = Buffer.from("نمونه\n  Exact text\n");
+    let parent = "root";
+    function add(role: string, text: string, metadata: object = {}) {
+      roles.push(role);
+      const id = "entry-" + roles.length;
+      mapping[id] = {
+        id,
+        parent,
+        message: {
+          id,
+          author: { role },
+          recipient: "all",
+          create_time: 1700000000 + roles.length,
+          content: { content_type: role === "tool" ? "execution_output" : "text", parts: [text] },
+          metadata
+        }
+      };
+      parent = id;
+    }
+    for (let i = 1; i <= 20; i++) {
+      add(
+        "user",
+        "سؤال " + i,
+        i === 1
+          ? { attachments: [{ name: file, size: bytes.length, mime_type: "text/markdown" }] }
+          : {}
+      );
+      if (i <= 16) add("tool", "Result " + i + "\n" + "range 2026\n".repeat(75));
+      const prompt = "    Task " + i + "\n```html\n<box>Keep</box>\n```\n  پایان\n";
+      if (i <= 8) documents.push(prompt);
+      const text =
+        i <= 8
+          ? '<WritingBlock id="doc">' + prompt + "</WritingBlock>"
+          : i === 19
+            ? "<box><text>Chart heading</text></box>"
+            : "answer " + i;
+      add("assistant", text + (i <= 10 ? " \uE200cite\uE202turn2search1\uE201" : ""), {
+        model_slug: "synthetic-model"
+      });
+    }
+    const reads = await projectFixture(
+      context,
+      '<article data-message-author-role="assistant" data-message-id="entry-56">answer 20</article>',
+      {
+        conversation_id: "example",
+        mapping,
+        current_node: parent,
+        create_time: 1700000000,
+        update_time: 1700000056
+      }
+    );
+    const errors: string[] = [];
+    const { page } = await quickArchive(context, projectUrl, "ChatGPT", errors);
+    await expect(page.locator("#summary")).toHaveText("56 of 56 selected");
+    await expect(page.locator("#toolCount")).toContainText("16 of 16");
+    const c = await downloadArchive(page);
+    expect(c.messages.map((m) => m.role)).toEqual(roles);
+    expect(c.coverage).toMatchObject({
+      branchVerified: true,
+      startVerified: true,
+      writingBlocks: 8,
+      missingWritingTurns: 0,
+      missingCitationTurns: 10,
+      timestamps: 56,
+      modeled: 20
+    });
+    expect(
+      c.messages.flatMap((m) => m.blocks.filter((b) => b.kind === "writing").map((b) => b.text))
+    ).toEqual(documents);
+    expect(c.metadataSource).toBe("api");
+    expect(c.extraction.strategy).toEqual("chatgpt-api");
+    await page.locator("#includeTools").uncheck();
+    await expect(page.locator("#summary")).toContainText("40 of 56 selected · partial");
+    const dialogue = await downloadArchive(page);
+    expect(dialogue.messages.map((m) => m.role)).toEqual(roles.filter((r) => r !== "tool"));
+    expect(dialogue.id).toBe(c.id);
+    expect(dialogue.extraction.omittedToolOutputs).toBe(16);
+    await page.locator("#fullArchive").click();
+    await expect(page.locator("#includeTools")).toBeChecked();
+    await page.locator("#title").fill("آزمون");
+    await page.locator("#format").selectOption("both");
+    await expect(page.locator("#compress")).not.toBeChecked();
+    await page.locator("#compress").check();
+    await page.locator("#originalPicker summary").click();
+    await page
+      .locator("#originalFiles")
+      .setInputFiles({ name: file, mimeType: "text/markdown", buffer: bytes });
+    await page.evaluate(() => {
+      document.getElementById("download")!.click();
+      document.getElementById("cancelZip")!.click();
+    });
+    await expect(page.locator("#status")).toContainText("Compression cancelled");
+    const downloading = page.waitForEvent("download");
+    await page.locator("#download").click();
+    const saved = await downloading;
+    expect(saved.suggestedFilename()).toMatch(/آزمون.*\.zip$/);
+    await expect(page.locator("#zipStats")).toContainText("% saved");
+    const decoded = JSON.parse(
+      execFileSync(
+        "python3",
+        [
+          "-I",
+          "-c",
+          "import json,sys,zipfile\nwith zipfile.ZipFile(sys.argv[1]) as z:\n  assert z.testzip() is None\n  print(json.dumps({n:z.read(n).decode() for n in z.namelist()}))",
+          await saved.path()
+        ],
+        { encoding: "utf8" }
+      )
+    );
+    expect(decoded["attachments/1-1-" + file]).toBe(bytes.toString());
+    const zipped = JSON.parse(decoded["conversation.json"]);
+    expect(zipped.messages).toEqual(c.messages);
+    expect(decoded["conversation.md"]).toContain("Chart heading");
+    expect(decoded["conversation.md"]).not.toContain("<text>Chart heading");
+    for (const doc of documents) expect(decoded["conversation.md"]).toContain(doc);
+    expect(reads).toEqual(expectedReads);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});

@@ -513,3 +513,33 @@ dialog pre {
 #writingJumps button {
   padding: 3px 6px;
 }
+
+#toolControls {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+}
+#toolControls small {
+  margin-right: auto;
+}
+#zipStats {
+  display: block;
+  padding: 12px;
+  margin-block: 12px;
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--ink);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+#zipProgress {
+  width: 100%;
+  display: block;
+  margin-bottom: 20px;
+}
+#originalPicker input {
+  max-width: 100%;
+}
+.message.tool {
+  border-inline-start: 3px solid var(--teal);
+}
