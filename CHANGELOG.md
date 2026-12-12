@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0.0 · Manual installation candidate
+
+- Replace the popup-bound flow with on-demand capture, title and selection review, themes, Unicode filenames, search and status-specific exports.
+- Add a portable archive schema, deterministic context handoffs, sensitive-pattern review and local verification.
+- Add an optional private GitHub destination with session tokens, folders, multiple profiles, a tracked identity index and confirmed non-force commits.
+- Keep 13 upstream provider adapters, add experimental Qwen and Kimi, preserve rich visible text and report capture limitations.
+- Replace legacy print staging and unused runtime permissions. Retain the local formats with safer renderers. JSON now uses the archive v1 contract.
+- Verify standalone unpacked builds and versioned ZIPs. GitHub Actions produces candidates only.
+
+Known limitations and upgrade notes are in [project status](docs/project-status.md) and [installation](docs/installation.md). Signed-in providers and actual GitHub archive publication require manual acceptance.
+
+## Upstream history
+
 ## 1.0.0
 
 Initial Chrome Web Store release.

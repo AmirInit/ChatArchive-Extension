@@ -1,0 +1,23 @@
+# Architecture and decisions
+
+## Runtime boundaries
+
+1. `manifest.json` grants activeTab, scripting, storage and clipboardWrite, with optional GitHub API access. `src/ui/popup.ts` queries only the active tab of the current window. `src/background/service-worker.ts` handles command events. No worker holds the authoritative job state.
+2. `src/ui/launch.ts` opens a review page with a numeric source tab ID. `src/content/capture.ts` rechecks the approved HTTPS origin, performs one isolated main-frame injection and pins the port to the resulting document ID. `src/content/runner.js` rejects foreign senders, enforces one capture and waits for acknowledgements between batches. Navigation, interruption or invalid messages fail closed.
+3. `src/core/platforms.ts` is the recognition registry. `src/content/platforms.js` owns provider methods and DOM strategies. `src/content/extractor.js` coordinates API, structured state, page-specific and DOM readers. `src/content/utils.js` renders text without mounting untrusted HTML. Add a registry entry and adapter with tests for both allowlists. The registry agreement test prevents silent expansion of origin access.
+4. The typed `Capture` transports whitelisted values only. `src/archive/model.ts` converts selected rows to a portable snapshot. `src/archive/safety.ts` scans string values before JSON escaping and supports redaction on a copy. Markdown and local formats share ordered blocks. `src/archive/context.ts` emits quoted handoff material without an external model.
+5. `src/ui/workspace.ts` owns in-memory selection, pages of 30, search, preview, printing and cancellation. `src/ui/repository.ts` manages explicit GitHub interaction. A profile stores an approved root. Tokens have a separate session lifetime. A Web Lock protects preference updates, merging independent keys and detecting competing edits of the same key.
+6. Local downloads consume a normalized conversation. Remote adapters consume an `ArchivePackage` and provide read-only planning followed by an explicit publication function. GitHub keeps transport, path rules, tree reads and transaction logic separate in `src/github/`. Another remote can implement its own review and confirmation flow without accessing a tab, provider credentials or the extraction engine. Avoid sharing Git-specific options with other destinations.
+
+## Decisions
+
+- Keep Vite and strict TypeScript for new contracts, storage, UI, jobs and destinations. Retain the proven JavaScript adapter fixtures. A simultaneous framework and extractor rewrite would make provider regressions hard to localize. No UI runtime library is shipped.
+- A dedicated extension page survives popup closure and service worker suspension. Closing the workspace discards its job. A durable retry queue would require new consent, retention limits, encryption and recovery tests. Retry by reviewing again.
+- Prefer activeTab and shortcuts over injected buttons, a global tab listener or always-running content code. Clipboard shortcuts are local-only. There is no background polling.
+- Bound transport and page rendering. Serialization still materializes strings. See [performance](performance.md). Avoid a database until cross-archive search can justify a separate disposable index.
+- Store one index file per identity and status, avoiding a shared mutable catalog. Git commits are atomic at ref update. A private-only adapter avoids surprise public disclosure. GitHub API checks and the ref update cannot be made one atomic operation. See [GitHub](github-integration.md).
+- Follow the [reference audit](reference-audit.md) for attribution and trade-offs. Advanced work has explicit entry criteria in the [backlog](improvement-backlog.md).
+
+## Build boundary
+
+The shipped entry points are the two HTML files in the Vite config, the TypeScript service worker and the content bundle. Upstream popup JS, side panel, print and offscreen prototypes, older worker JS, original exporter helpers and experimental core formatters are outside these entries. The old formatters remain accessible to regression tests. Never load the repository root or include these files by globbing. Use the package allowlist. Retire old prototypes after manual parity checks.

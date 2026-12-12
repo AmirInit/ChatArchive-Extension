@@ -1,97 +1,25 @@
-/**
- * Background service worker (ES module).
- * Handles keyboard shortcuts and offscreen document lifecycle.
- */
+import { detectPlatform } from "../core/platforms.ts";
+import { openWorkspace } from "../ui/launch.ts";
 
-const INJECTED_FILES = [
-  "src/content/namespace.js",
-  "src/content/utils.js",
-  "src/content/platforms.js",
-  "src/content/extractor.js",
-  "src/content/exporters.js",
-  "src/content/runner.js"
-];
-
-chrome.commands.onCommand.addListener(async (command: string) => {
-  const [tab] = await chrome.tabs.query({
-    active: true,
-    lastFocusedWindow: true
-  });
-
-  if (!tab?.id || !tab.url?.startsWith("http")) {
-    return;
-  }
-
-  const tabId = tab.id!;
-
-  if (command === "stop-and-save-export") {
-    try {
-      await chrome.tabs.sendMessage(tabId, {
-        type: "CHAT_ARCHIVE_STOP_AND_SAVE"
-      });
-    } catch {
-      // Ignore
-    }
-    return;
-  }
-
-  if (command === "copy-chat-to-clipboard") {
-    async function requestClipboardCopy() {
-      const response = await chrome.tabs.sendMessage(tabId, {
-        type: "CHAT_ARCHIVE_COPY_TO_CLIPBOARD",
-        format: "md",
-        options: { includeMetadata: true }
-      });
-
-      if (!response?.ok) {
-        throw new Error(response?.error || "Unable to copy chat.");
-      }
-    }
-
-    try {
-      await requestClipboardCopy();
-    } catch {
-      try {
-        await chrome.scripting.executeScript({
-          target: { tabId: tabId },
-          files: INJECTED_FILES
-        });
-        await requestClipboardCopy();
-      } catch (err) {
-        console.error("Failed to copy chat via shortcut:", err);
-      }
-    }
-  }
-});
-
-// Offscreen document management for heavy operations (PDF, large exports)
-let offscreenDocumentCreating: Promise<void> | null = null;
-
-async function ensureOffscreenDocument(): Promise<void> {
-  if (await chrome.offscreen.hasDocument()) return;
-
-  if (offscreenDocumentCreating) {
-    await offscreenDocumentCreating;
-    return;
-  }
-
-  offscreenDocumentCreating = chrome.offscreen.createDocument({
-    url: "offscreen.html",
-    reasons: ["DOM_PARSER"],
-    justification: "Parse and render HTML for PDF generation"
-  });
-
+chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+chrome.commands.onCommand.addListener(async (command, tab) => {
   try {
-    await offscreenDocumentCreating;
-  } finally {
-    offscreenDocumentCreating = null;
+    if (!tab?.id || !detectPlatform(tab.url)) return;
+    const tabId = tab.id;
+    if (command === "quick-archive") await openWorkspace(tabId);
+    else if (command === "stop-and-save-export") {
+      await chrome.tabs.sendMessage(tabId, { type: "CHAT_ARCHIVE_STOP_AND_SAVE" }, { frameId: 0 });
+    } else if (command === "copy-chat-to-clipboard") {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+      const response = await chrome.tabs.sendMessage(
+        tabId,
+        { type: "CHAT_ARCHIVE_COPY_TO_CLIPBOARD" },
+        { frameId: 0 }
+      );
+      if (!response?.ok) throw Error();
+    }
+    await chrome.action.setBadgeText({ tabId, text: "" });
+  } catch {
+    if (tab?.id) await chrome.action.setBadgeText({ tabId: tab.id, text: "!" }).catch(() => {});
   }
-}
-
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (message.type === "CHAT_ARCHIVE_REQUEST_OFFSCREEN") {
-    ensureOffscreenDocument().then(() => sendResponse({ ok: true }));
-    return true; // async response
-  }
-  return false;
 });

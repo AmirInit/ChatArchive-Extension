@@ -1,31 +1,22 @@
-#!/usr/bin/env node
-/**
- * Build script for ChatArchive extension.
- * Builds all entry points via Vite, then runs package-extension.js to create the zip.
- */
-
-import { spawnSync } from "node:child_process";
+import { build } from "vite";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const __dirname = fileURLToPath(new URL(".", import.meta.url));
-const root = resolve(__dirname, "..");
-
-function run(cmd, opts = {}) {
-  const result = spawnSync(cmd, { cwd: root, stdio: "inherit", shell: true, ...opts });
-  if (result.error) throw result.error;
-  if (result.status !== 0) process.exit(result.status ?? 1);
-  return result;
+process.chdir(resolve(import.meta.dirname, ".."));
+mkdirSync("artifacts", { recursive: true });
+const staging = mkdtempSync("artifacts/build-");
+for (const configFile of ["vite.config.ts", "vite.content.config.ts"]) {
+  await build({ configFile, build: { outDir: staging, emptyOutDir: false } });
 }
-
-console.log("🔨 Building ChatArchive extension...");
-
-// 1. Build ES module entry points (service worker, popup, sidepanel, offscreen)
-console.log("📦 Building ES modules (service worker, popup, sidepanel, offscreen)...");
-run(`npx vite build --config ${resolve(root, "vite.config.ts")}`);
-
-// 2. Build content script (IIFE)
-console.log("📦 Building content script (IIFE)...");
-run(`npx vite build --config ${resolve(root, "vite.content.config.ts")}`);
-
-console.log("✅ Build complete. Output in dist/");
+mkdirSync(staging + "/assets", { recursive: true });
+for (const file of [
+  "manifest.json",
+  "LICENSE",
+  "THIRD_PARTY_NOTICES.md",
+  ...[16, 32, 48, 128].map((size) => "assets/icon-" + size + ".png")
+]) {
+  copyFileSync(file, staging + "/" + file);
+}
+// Keep the previous unpacked directory intact if compilation fails.
+if (existsSync("dist")) renameSync("dist", staging + "-previous");
+renameSync(staging, "dist");
+console.log("Unpacked extension ready in dist/");

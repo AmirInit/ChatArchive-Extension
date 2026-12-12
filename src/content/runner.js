@@ -1,275 +1,152 @@
+import { cleanLinks } from "../archive/safety.ts";
+
 (function registerRunner(globalScope) {
   const app = globalScope.ChatArchive;
-  const runnerVersion = app.version || "1.13.0";
-  if (globalScope.__CHAT_ARCHIVE_RUNNER_INSTALLED__ === runnerVersion) {
-    return;
-  }
+  const runtime = globalScope.chrome?.runtime;
+  if (!runtime?.onConnect || app.runnerVersion === app.version) return;
+  app.runnerVersion = app.version;
 
-  if (
-    globalScope.__CHAT_ARCHIVE_RUNNER_HANDLER__
-    && globalScope.chrome?.runtime?.onMessage?.removeListener
-  ) {
-    globalScope.chrome.runtime.onMessage.removeListener(globalScope.__CHAT_ARCHIVE_RUNNER_HANDLER__);
-  }
+  const url = () => location.origin + location.pathname;
+  const trusted = (sender) =>
+    sender?.id === runtime.id && sender.url?.startsWith(runtime.getURL(""));
+  let current = null;
 
-  globalScope.__CHAT_ARCHIVE_RUNNER_INSTALLED__ = runnerVersion;
-  let currentSession = null;
-
-  function buildSummary(extraction, format, payload, options = {}) {
-    return {
-      platform: extraction.adapter.displayName,
-      messageCount: extraction.messages.length,
-      strategyId: extraction.strategyId,
-      source: extraction.source || "dom",
-      partial: Boolean(extraction.partial),
-      confidence: app.extractor.estimateConfidence(extraction),
-      format,
-      filename: payload.filename,
-      metadataIncluded: options.includeMetadata !== false,
-      diagnostics: extraction.diagnostics || {}
-    };
-  }
-
-  async function buildExportResult(format, options = {}, control = app.extractor.createStopController()) {
-    const internalOptions = {
-      ...options,
-      onProgress: (progress) => {
-        globalScope.chrome.runtime.sendMessage({
-          type: "CHAT_ARCHIVE_PROGRESS",
-          progress
-        }).catch(() => {
-          // Popup might be closed, ignore.
-        });
+  // Active commands never receive credentials or arbitrary URLs from the page.
+  runtime.onMessage.addListener((message, sender, respond) => {
+    if (!trusted(sender)) return;
+    if (message?.type === "CHAT_ARCHIVE_STOP_AND_SAVE") {
+      if (current) {
+        current.stopRequested = true;
+        current.stopAndSaveRequested = true;
+        current.controller.abort();
       }
-    };
-    const extraction = await app.extractor.extractConversation(document, control, internalOptions);
-    const payload = app.exporters.buildExportPayload(
-      format,
-      extraction.adapter,
-      extraction.messages,
-      {
-        ...options,
-        strategyId: extraction.strategyId,
-        source: extraction.source,
-        partial: extraction.partial,
-        title: extraction.title
-      }
-    );
-
-    return {
-      payload,
-      summary: buildSummary(extraction, format, payload, options)
-    };
-  }
-
-  async function startExport(format, options = {}, control = app.extractor.createStopController()) {
-    const result = await buildExportResult(format, options, control);
-    app.exporters.triggerDownload(result.payload);
-    return result.summary;
-  }
-
-  async function buildExportPayload(format, options = {}, control = app.extractor.createStopController()) {
-    return buildExportResult(format, options, control);
-  }
-
-  async function copyToClipboard(format, options = {}, control = app.extractor.createStopController()) {
-    const result = await buildExportResult(format, options, control);
-    return {
-      content: result.payload.content,
-      summary: result.summary
-    };
-  }
-
-  async function writeClipboardText(text) {
-    if (globalScope.navigator?.clipboard?.writeText) {
-      await globalScope.navigator.clipboard.writeText(text);
+      respond({ ok: Boolean(current) });
+      return;
+    }
+    if (message?.type !== "CHAT_ARCHIVE_COPY_TO_CLIPBOARD") return;
+    if (current) {
+      respond({ ok: false, error: "Capture already in progress." });
       return;
     }
 
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "true");
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    document.body.appendChild(textarea);
-    textarea.focus();
-    textarea.select();
-
-    const copied = document.execCommand("copy");
-    textarea.remove();
-
-    if (!copied) {
-      throw new Error("Clipboard write is not available on this page.");
-    }
-  }
-
-  async function copyDirectlyToClipboard(format, options = {}, control = app.extractor.createStopController()) {
-    const result = await buildExportResult(format, options, control);
-    await writeClipboardText(result.payload.content);
-    return result.summary;
-  }
-
-  if (!globalScope.chrome?.runtime?.onMessage) {
-    return;
-  }
-
-  const messageHandler = (message, sender, sendResponse) => {
-    if (message?.type === "CHAT_ARCHIVE_COPY") {
-      if (currentSession || globalScope.__CHAT_ARCHIVE_RUNNING__) {
-        sendResponse({ ok: false, error: "Export already running on this page." });
-        return undefined;
-      }
-
-      globalScope.__CHAT_ARCHIVE_RUNNING__ = true;
-      currentSession = {
-        format: message.format,
-        options: message.options || {},
-        control: app.extractor.createStopController()
-      };
-
-      copyToClipboard(message.format, message.options || {}, currentSession.control)
-        .then((result) => {
-          globalScope.__CHAT_ARCHIVE_LAST_RUN__ = result.summary;
-          globalScope.__CHAT_ARCHIVE_LAST_ERROR__ = null;
-          sendResponse({ ok: true, content: result.content, summary: result.summary });
-        })
-        .catch((error) => {
-          globalScope.__CHAT_ARCHIVE_LAST_ERROR__ = error.message;
-          sendResponse({ ok: false, error: error.message || "Copy failed." });
-        })
-        .finally(() => {
-          globalScope.__CHAT_ARCHIVE_RUNNING__ = false;
-          currentSession = null;
-        });
-      return true;
-    }
-
-    if (message?.type === "CHAT_ARCHIVE_BUILD_EXPORT") {
-      if (currentSession || globalScope.__CHAT_ARCHIVE_RUNNING__) {
-        sendResponse({ ok: false, error: "Export already running on this page." });
-        return undefined;
-      }
-
-      globalScope.__CHAT_ARCHIVE_RUNNING__ = true;
-      currentSession = {
-        format: message.format,
-        options: message.options || {},
-        control: app.extractor.createStopController()
-      };
-
-      buildExportPayload(message.format, message.options || {}, currentSession.control)
-        .then((result) => {
-          globalScope.__CHAT_ARCHIVE_LAST_RUN__ = result.summary;
-          globalScope.__CHAT_ARCHIVE_LAST_ERROR__ = null;
-          sendResponse({ ok: true, payload: result.payload, summary: result.summary });
-        })
-        .catch((error) => {
-          globalScope.__CHAT_ARCHIVE_LAST_ERROR__ = error.message;
-          sendResponse({ ok: false, error: error.message || "Export failed." });
-        })
-        .finally(() => {
-          globalScope.__CHAT_ARCHIVE_RUNNING__ = false;
-          currentSession = null;
-        });
-      return true;
-    }
-
-    if (message?.type === "CHAT_ARCHIVE_COPY_TO_CLIPBOARD") {
-      if (currentSession || globalScope.__CHAT_ARCHIVE_RUNNING__) {
-        sendResponse({ ok: false, error: "Export already running on this page." });
-        return undefined;
-      }
-
-      globalScope.__CHAT_ARCHIVE_RUNNING__ = true;
-      currentSession = {
-        format: message.format,
-        options: message.options || {},
-        control: app.extractor.createStopController()
-      };
-
-      copyDirectlyToClipboard(message.format, message.options || {}, currentSession.control)
-        .then((summary) => {
-          globalScope.__CHAT_ARCHIVE_LAST_RUN__ = summary;
-          globalScope.__CHAT_ARCHIVE_LAST_ERROR__ = null;
-          sendResponse({ ok: true, summary });
-        })
-        .catch((error) => {
-          globalScope.__CHAT_ARCHIVE_LAST_ERROR__ = error.message;
-          sendResponse({ ok: false, error: error.message || "Clipboard copy failed." });
-        })
-        .finally(() => {
-          globalScope.__CHAT_ARCHIVE_RUNNING__ = false;
-          currentSession = null;
-        });
-      return true;
-    }
-
-    if (message?.type === "CHAT_ARCHIVE_GET_LAST_REPORT") {
-      sendResponse({
-        ok: true,
-        summary: globalScope.__CHAT_ARCHIVE_LAST_RUN__ || null,
-        error: globalScope.__CHAT_ARCHIVE_LAST_ERROR__ || null
-      });
-      return undefined;
-    }
-
-    if (message?.type === "CHAT_ARCHIVE_STOP_AND_SAVE") {
-      if (!currentSession) {
-        sendResponse({ ok: false, error: "No export is currently running." });
-        return undefined;
-      }
-
-      currentSession.control.stopRequested = true;
-      currentSession.control.stopAndSaveRequested = true;
-      sendResponse({ ok: true });
-      return undefined;
-    }
-
-    if (message?.type === "CHAT_ARCHIVE_GET_STATUS") {
-      sendResponse({
-        ok: true,
-        running: Boolean(currentSession),
-        summary: globalScope.__CHAT_ARCHIVE_LAST_RUN__ || null,
-        error: globalScope.__CHAT_ARCHIVE_LAST_ERROR__ || null
-      });
-      return undefined;
-    }
-
-    if (message?.type !== "CHAT_ARCHIVE_START") {
-      return undefined;
-    }
-
-    if (currentSession || globalScope.__CHAT_ARCHIVE_RUNNING__) {
-      sendResponse({ ok: false, error: "Export already running on this page." });
-      return undefined;
-    }
-
-    globalScope.__CHAT_ARCHIVE_RUNNING__ = true;
-    globalScope.__CHAT_ARCHIVE_LAST_ERROR__ = null;
-    currentSession = {
-      format: message.format,
-      options: message.options || {},
-      control: app.extractor.createStopController()
-    };
-
-    startExport(message.format, message.options || {}, currentSession.control)
-      .then((summary) => {
-        globalScope.__CHAT_ARCHIVE_LAST_RUN__ = summary;
-        globalScope.__CHAT_ARCHIVE_LAST_ERROR__ = null;
-        sendResponse({ ok: true, summary });
+    current = app.extractor.createStopController();
+    const start = location.href;
+    app.extractor
+      .extractConversation(document, current, { transcriptOnly: true })
+      .then(async (result) => {
+        if (!result.messages.length || location.href !== start) throw Error();
+        const text = [
+          "# " + (result.title || result.adapter.displayName),
+          "Capture: " + result.completeness,
+          "Source: " + url(),
+          ...result.messages.map((m) => "## " + m.author + "\n\n" + m.content)
+        ].join("\n\n");
+        await navigator.clipboard.writeText(cleanLinks(text));
+        respond({ ok: true });
       })
-      .catch((error) => {
-        globalScope.__CHAT_ARCHIVE_LAST_ERROR__ = error.message;
-        sendResponse({ ok: false, error: error.message || "Export failed." });
-      })
+      .catch(() => respond({ ok: false, error: "Copy failed. Use the export workspace." }))
       .finally(() => {
-        globalScope.__CHAT_ARCHIVE_RUNNING__ = false;
-        currentSession = null;
+        current = null;
       });
-
     return true;
-  };
+  });
 
-  globalScope.__CHAT_ARCHIVE_RUNNER_HANDLER__ = messageHandler;
-  globalScope.chrome.runtime.onMessage.addListener(messageHandler);
+  runtime.onConnect.addListener((port) => {
+    if (port.name !== "archive-capture-v2" || !trusted(port.sender)) {
+      port.disconnect();
+      return;
+    }
+
+    const start = location.href;
+    const control = app.extractor.createStopController();
+    let result;
+    let offset = 0;
+    let bytes = 0;
+    let closed = false;
+    const encoder = new TextEncoder();
+    const timeout = setTimeout(() => fail(), 180_000);
+
+    function cleanup() {
+      closed = true;
+      clearTimeout(timeout);
+      control.stopRequested = true;
+      control.controller.abort();
+      if (current === control) current = null;
+      result = null;
+      port.onMessage.removeListener(receive);
+      port.onDisconnect.removeListener(cleanup);
+    }
+
+    function fail(code = "interrupted") {
+      if (closed) return;
+      try {
+        port.postMessage({ type: "error", code });
+      } finally {
+        cleanup();
+      }
+    }
+
+    // One acknowledgement per batch bounds pending cross-context copies.
+    function sendNext() {
+      if (closed) return;
+      if (location.href !== start) return fail();
+      if (offset >= result.messages.length) {
+        port.postMessage({
+          type: "done",
+          provider: result.adapter.id,
+          url: url(),
+          title: (result.title || "").slice(0, 500),
+          source: result.source,
+          strategy: result.strategyId,
+          completeness: result.completeness,
+          count: offset
+        });
+        cleanup();
+        return;
+      }
+      const first = offset;
+      let size = 0;
+      while (offset < result.messages.length && offset - first < 256 && size < 262144) {
+        const length = encoder.encode(result.messages[offset++].content).length;
+        if (length > 8 * 1024 * 1024 || (bytes += length) > 64 * 1024 * 1024) return fail("size");
+        size += length;
+      }
+      port.postMessage({ type: "chunk", start: first, rows: result.messages.slice(first, offset) });
+    }
+
+    async function receive(event) {
+      try {
+        if (event?.type === "next" && result && offset === event.start) return sendNext();
+        if (
+          current ||
+          event?.type !== "start" ||
+          event.url !== url() ||
+          !Number.isInteger(event.limit) ||
+          event.limit < 0 ||
+          event.limit > 100_000
+        )
+          return fail();
+        current = control;
+        let last = -Infinity;
+        result = await app.extractor.extractConversation(document, control, {
+          transcriptOnly: true,
+          messageLimit: event.limit,
+          onProgress: ({ messageCount }) => {
+            if (!closed && performance.now() - last >= 250) {
+              last = performance.now();
+              port.postMessage({ type: "progress", count: messageCount });
+            }
+          }
+        });
+        if (closed) return;
+        if (!result.messages.length) return fail("empty");
+        if (result.messages.length > 100_000) return fail("size");
+        sendNext();
+      } catch {
+        fail();
+      }
+    }
+    port.onMessage.addListener(receive);
+    port.onDisconnect.addListener(cleanup);
+  });
 })(window);

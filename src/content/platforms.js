@@ -2,13 +2,13 @@
   const app = globalScope.ChatArchive;
 
   const COMMON_REMOVALS = [
-    "button",
+    "button:not([data-citation]):not([data-filename])",
     ".action-buttons",
     ".copy-button",
     ".sr-only",
     ".v-tooltip",
     ".code-block-decoration",
-    ".text-xs",
+    "[hidden]",
     "[aria-hidden='true']"
   ];
 
@@ -52,7 +52,7 @@
   }
 
   function isLikelyCopilotMessageText(textContent) {
-    if (!textContent || textContent.length < 3) {
+    if (!textContent) {
       return false;
     }
 
@@ -75,9 +75,9 @@
     }
 
     if (
-      /^attach files, connect apps, or make something with copilot\.?$/i.test(normalized)
-      || /^message exceeds \d+ characters\.?$/i.test(normalized)
-      || /^go to copilot home page$/i.test(normalized)
+      /^attach files, connect apps, or make something with copilot\.?$/i.test(normalized) ||
+      /^message exceeds \d+ characters\.?$/i.test(normalized) ||
+      /^go to copilot home page$/i.test(normalized)
     ) {
       return false;
     }
@@ -110,7 +110,9 @@
       const previousIsAssistant = previous.author === adapter.assistantLabel;
       const currentIsAssistant = message.author === adapter.assistantLabel;
 
-      if (!previousIsAssistant && currentIsAssistant) {
+      if (previousIsAssistant === currentIsAssistant) {
+        collapsed.push(message);
+      } else if (currentIsAssistant) {
         collapsed[collapsed.length - 1] = message;
       }
     });
@@ -121,19 +123,15 @@
   const adapters = [
     {
       id: "chatgpt",
+      turnSelector: "[data-message-author-role]",
       hostPatterns: ["chatgpt.com"],
       displayName: "ChatGPT",
       userLabel: "You",
       assistantLabel: "ChatGPT",
       preferStateExtraction: true,
       removableSelectors: COMMON_REMOVALS,
-      headerCleanupPatterns: [/^(ChatGPT|You)\s*/i],
-      titleSelectors: [
-        "title",
-        "[data-testid='chat-title']",
-        "nav [class*='active']",
-        "h1"
-      ],
+      headerCleanupPatterns: [/^(ChatGPT|You)(?::|\n)\s*/i],
+      titleSelectors: ["title", "[data-testid='chat-title']", "nav [class*='active']", "h1"],
       preferredScrollSelectors: [
         "main",
         "[role='main']",
@@ -165,12 +163,11 @@
         }
       ],
       async extractFromState(globalObject) {
-        const { messages, title } = extractChatGptStateMessages(globalObject);
+        const result = extractChatGptStateMessages(globalObject);
         return {
           strategyId: "chatgpt-state",
-          messages,
-          title,
-          score: messages.length * 18
+          ...result,
+          score: result.messages.length * 18
         };
       },
       inferAuthor(messageNode, authorElement, textContent) {
@@ -200,17 +197,20 @@
     },
     {
       id: "gemini",
+      turnSelector: "user-query,model-response,.query-content,.model-response",
       hostPatterns: ["gemini.google.com"],
       displayName: "Gemini",
       userLabel: "You",
       assistantLabel: "Gemini",
       preferStateExtraction: true,
       removableSelectors: COMMON_REMOVALS,
-      headerCleanupPatterns: [/^(You said|Gemini said|Google Gemini|Draft \d+|View other drafts)\s*/gi],
+      headerCleanupPatterns: [
+        /^(You said|Gemini said|Google Gemini|Draft \d+|View other drafts)(?::|\n)\s*/gi
+      ],
       titleSelectors: [
-        "h1",
         "main h1",
         "[role='main'] h1",
+        "h1",
         "main [data-test-id='conversation-title']",
         "main .conversation-title",
         "[data-test-id='conversation-title']",
@@ -228,7 +228,12 @@
         {
           id: "conversation-blocks",
           messageSelectors: [".query-content", ".model-response", "[role='article']"],
-          contentSelectors: [".query-text", ".message-content", ".message-content-inner", ".markdown"]
+          contentSelectors: [
+            ".query-text",
+            ".message-content",
+            ".message-content-inner",
+            ".markdown"
+          ]
         },
         {
           id: "container-fallback",
@@ -237,20 +242,25 @@
         }
       ],
       async extractFromState(globalObject) {
-        const { messages, title } = extractGeminiStateMessages(globalObject);
+        const result = extractGeminiStateMessages(globalObject);
         return {
           strategyId: "gemini-state",
-          messages,
-          title,
-          score: messages.length * 18
+          ...result,
+          score: result.messages.length * 18
         };
       },
       inferAuthor(messageNode, authorElement, textContent) {
-        if (messageNode.tagName === "USER-QUERY" || messageNode.classList.contains("query-content")) {
+        if (
+          messageNode.tagName === "USER-QUERY" ||
+          messageNode.classList.contains("query-content")
+        ) {
           return "You";
         }
 
-        if (messageNode.tagName === "MODEL-RESPONSE" || messageNode.classList.contains("model-response")) {
+        if (
+          messageNode.tagName === "MODEL-RESPONSE" ||
+          messageNode.classList.contains("model-response")
+        ) {
           return "Gemini";
         }
 
@@ -273,7 +283,7 @@
       assistantLabel: "DeepSeek",
       preferApiExtraction: true,
       removableSelectors: COMMON_REMOVALS,
-      headerCleanupPatterns: [/^(DeepSeek|You)\s*/i],
+      headerCleanupPatterns: [/^(DeepSeek|You)(?::|\n)\s*/i],
       preferredScrollSelectors: ["main", "[role='main']", "[class*='chat']", "[class*='message']"],
       excludedScrollSelectors: ["nav", "aside", "[class*='sidebar']"],
       strategies: [
@@ -294,8 +304,8 @@
           ]
         }
       ],
-      async fetchConversation(globalObject) {
-        const { getCookieValue, normalizeWhitespace, flattenStateText } = app.utils;
+      async fetchConversation(globalObject, signal) {
+        const { getCookieValue, flattenStateText } = app.utils;
         const sessionId = getDeepSeekSessionId(globalObject.location);
         const token = getDeepSeekToken(globalObject, getCookieValue);
 
@@ -307,34 +317,32 @@
           throw new Error("DeepSeek auth token not available.");
         }
 
-        const response = await globalObject.fetch(
+        const data = await providerRequest(
+          globalObject,
           `https://chat.deepseek.com/api/v0/chat/history_messages?chat_session_id=${encodeURIComponent(sessionId)}`,
-          {
-            method: "GET",
-            credentials: "include",
-            headers: makeDeepSeekHeaders(globalObject, token)
-          }
+          signal,
+          makeDeepSeekHeaders(globalObject, token)
         );
-
-        if (!response.ok) {
-          throw new Error(`DeepSeek API export failed with status ${response.status}.`);
-        }
-
-        const data = await response.json();
         const rawMessages = data?.data?.biz_data?.chat_messages || [];
         const messages = rawMessages
           .map((message) => {
             const author = inferDeepSeekApiAuthor(message);
-            const content = normalizeWhitespace(
+            const content = (
               flattenStateText(message?.content) ||
-                flattenStateText(message?.message) ||
-                flattenStateText(message?.text) ||
-                flattenStateText(message)
-            );
+              flattenStateText(message?.message) ||
+              flattenStateText(message?.text) ||
+              flattenStateText(message)
+            ).trim();
 
             return {
               author,
               content,
+              ...metadata(
+                message.message_id,
+                message.parent_id,
+                message.model,
+                message.inserted_at
+              ),
               strategy: "deepseek-api"
             };
           })
@@ -342,6 +350,8 @@
 
         return {
           strategyId: "deepseek-api",
+          partial:
+            Boolean(data?.data?.biz_data?.has_more) || messages.length !== rawMessages.length,
           messages,
           score: messages.length * 20
         };
@@ -373,7 +383,7 @@
       userLabel: "You",
       assistantLabel: "Grok",
       removableSelectors: COMMON_REMOVALS,
-      headerCleanupPatterns: [/^(Grok|You)\s*/i],
+      headerCleanupPatterns: [/^(Grok|You)(?::|\n)\s*/i],
       preferredScrollSelectors: [
         "#last-reply-container",
         "main",
@@ -410,7 +420,11 @@
         }
       ],
       inferAuthor(messageNode, authorElement, textContent) {
-        if (messageNode.matches("[data-role='user'], [data-author='user'], [class*='user']")) {
+        if (
+          messageNode.matches(
+            "[data-role='user'], [data-author='user'], [class*='user'], [data-testid='user-message']"
+          )
+        ) {
           return "You";
         }
 
@@ -435,20 +449,22 @@
     },
     {
       id: "perplexity",
-      hostPatterns: ["perplexity.ai"],
+      turnSelector:
+        "[data-testid='user-message'],[data-testid='assistant-message'],.thread-message,[data-role='user'],[data-role='assistant'],[data-author='user'],[data-author='assistant']",
+      hostPatterns: ["perplexity.ai", "www.perplexity.ai"],
       displayName: "Perplexity",
       userLabel: "You",
       assistantLabel: "Perplexity",
       preferPageExtraction: true,
       removableSelectors: COMMON_REMOVALS,
-      headerCleanupPatterns: [/^(Perplexity|You)\s*/i],
-      titleSelectors: [
-        "h1",
-        "main h1",
-        "[data-testid='thread-title']",
-        "title"
+      headerCleanupPatterns: [/^(Perplexity|You)(?::|\n)\s*/i],
+      titleSelectors: ["h1", "main h1", "[data-testid='thread-title']", "title"],
+      preferredScrollSelectors: [
+        "main",
+        "[role='main']",
+        "[class*='thread']",
+        "[class*='message']"
       ],
-      preferredScrollSelectors: ["main", "[role='main']", "[class*='thread']", "[class*='message']"],
       excludedScrollSelectors: ["nav", "aside", "[class*='sidebar']"],
       strategies: [
         {
@@ -457,6 +473,10 @@
             "[data-testid='user-message']",
             "[data-testid='assistant-message']",
             ".thread-message",
+            "[data-role='user']",
+            "[data-role='assistant']",
+            "[data-author='user']",
+            "[data-author='assistant']",
             "article"
           ],
           contentSelectors: [
@@ -478,21 +498,30 @@
         }
       ],
       async extractFromPage(globalObject) {
-        const messages = extractPerplexityPageMessages(globalObject.document, this);
+        // Do not reduce a full thread to one title and an answer.
+        const hasTurns = globalObject.document.querySelector(
+          ".thread-message, [data-testid='user-message'], [data-role='user'], [data-author='user']"
+        );
+        const messages = hasTurns ? [] : extractPerplexityPageMessages(globalObject.document, this);
         return {
           strategyId: "perplexity-page",
+          partial: true,
           messages,
           score: messages.length * 16
         };
       },
       inferAuthor(messageNode, authorElement, textContent) {
-        if (messageNode.matches("[data-role='user'], [data-author='user'], [class*='user']")) {
+        if (
+          messageNode.matches(
+            "[data-role='user'], [data-author='user'], [class*='user'], [data-testid='user-message']"
+          )
+        ) {
           return "You";
         }
 
         if (
           messageNode.matches(
-            "[data-role='assistant'], [data-author='assistant'], [class*='assistant'], [class*='perplexity']"
+            "[data-role='assistant'], [data-author='assistant'], [class*='assistant'], [class*='perplexity'], [data-testid='assistant-message']"
           )
         ) {
           return "Perplexity";
@@ -511,18 +540,16 @@
     },
     {
       id: "claude",
+      turnSelector:
+        "[data-testid='user-message'],[data-testid='assistant-message'],[data-testid='chat-message'],.font-claude-message",
       hostPatterns: ["claude.ai"],
       displayName: "Claude",
       userLabel: "You",
       assistantLabel: "Claude",
       preferApiExtraction: true,
       removableSelectors: COMMON_REMOVALS,
-      headerCleanupPatterns: [/^(Claude|You)\s*/i],
-      titleSelectors: [
-        "[data-testid='chat-title-button']",
-        "header h1",
-        "title"
-      ],
+      headerCleanupPatterns: [/^(Claude|You)(?::|\n)\s*/i],
+      titleSelectors: ["[data-testid='chat-title-button']", "header h1", "title"],
       preferredScrollSelectors: ["main", "[role='main']", "[data-testid='chat-message']"],
       excludedScrollSelectors: ["nav", "aside", "[class*='sidebar']"],
       strategies: [
@@ -566,44 +593,53 @@
           contentSelectors: [".prose", "article", "[role='article']"]
         }
       ],
-      async fetchConversation(globalObject) {
-        const { getCookieValue, normalizeWhitespace } = app.utils;
-        const pathSegments = globalObject.location.pathname.split("/").filter(Boolean);
-        const chatId = pathSegments[pathSegments.length - 1];
-        const orgId = getCookieValue("lastActiveOrg");
-
-        if (!orgId || !chatId) {
-          throw new Error("Claude conversation identifiers not available.");
-        }
-
-        const response = await globalObject.fetch(
+      async fetchConversation(globalObject, signal) {
+        const chatId = globalObject.location.pathname.match(/^\/chat\/([\w-]{1,128})\/?$/)?.[1];
+        const orgId = app.utils.getCookieValue("lastActiveOrg");
+        if (!chatId || !/^[\w-]{1,128}$/.test(orgId)) throw Error("Missing identifiers");
+        const data = await providerRequest(
+          globalObject,
           `https://claude.ai/api/organizations/${orgId}/chat_conversations/${chatId}?tree=True&rendering_mode=messages&render_all_tools=true`,
-          {
-            credentials: "include"
-          }
+          signal
         );
-
-        if (!response.ok) {
-          throw new Error(`Claude API export failed with status ${response.status}.`);
+        if (data.uuid && data.uuid !== chatId) throw Error("Mismatched conversation");
+        let rows = data.chat_messages || [];
+        const leaf = data.current_leaf_message_uuid;
+        if (leaf) {
+          const nodes = new Map(rows.map((row) => [row.uuid, row]));
+          rows = ancestry(nodes, leaf, (row) => row.parent_message_uuid);
+        } else {
+          const parents = rows.map((row) => row.parent_message_uuid).filter(Boolean);
+          if (new Set(parents).size !== parents.length) throw Error("Unknown branch");
         }
-
-        const data = await response.json();
-        const messages = (data.chat_messages || [])
-          .map((message) => {
-            const author = message.sender === "assistant" ? "Claude" : "You";
-            const content = formatClaudeApiContent(message.content || []);
-
-            return {
-              author,
-              content: normalizeWhitespace(content),
-              strategy: "claude-api"
-            };
-          })
-          .filter((message) => message.content);
-
+        let partial = Boolean(data.has_more);
+        const messages = [];
+        for (const row of rows) {
+          if (!["assistant", "human", "user"].includes(row.sender)) {
+            partial = true;
+            continue;
+          }
+          let content = formatClaudeApiContent(row.content);
+          if (!content && typeof row.text === "string") content = row.text;
+          for (const file of [...(row.files || []), ...(row.attachments || [])]) {
+            if (typeof file.file_name === "string") content += "\n\n[File: " + file.file_name + "]";
+            partial = true;
+          }
+          if (row.stop_reason === "max_tokens" || row.truncated || !content.trim()) partial = true;
+          if (!content.trim()) continue;
+          messages.push({
+            author: row.sender === "assistant" ? "Claude" : "You",
+            content: content.trim(),
+            strategy: "claude-api",
+            ...metadata(row.uuid, row.parent_message_uuid, row.model, row.created_at)
+          });
+        }
         return {
           strategyId: "claude-api",
           messages,
+          partial,
+          title: typeof data.name === "string" ? data.name : "",
+          branch: Boolean(leaf && data.uuid === chatId),
           score: messages.length * 20
         };
       },
@@ -647,12 +683,13 @@
     },
     {
       id: "mistral",
+      turnSelector: ".bg-subtle,.prose",
       hostPatterns: ["chat.mistral.ai"],
       displayName: "Mistral",
       userLabel: "You",
       assistantLabel: "Mistral",
       removableSelectors: COMMON_REMOVALS,
-      headerCleanupPatterns: [/^(Mistral|You)\s*/i],
+      headerCleanupPatterns: [/^(Mistral|You)(?::|\n)\s*/i],
       preferredScrollSelectors: ["main", "[role='main']", "div.flex.flex-col.gap-2"],
       excludedScrollSelectors: ["nav", "aside", "[class*='sidebar']"],
       strategies: [
@@ -685,7 +722,7 @@
       userLabel: "You",
       assistantLabel: "HuggingChat",
       removableSelectors: COMMON_REMOVALS,
-      headerCleanupPatterns: [/^(HuggingChat|You)\s*/i],
+      headerCleanupPatterns: [/^(HuggingChat|You)(?::|\n)\s*/i],
       preferredScrollSelectors: ["main", "[role='main']", "div.group.relative.flex"],
       excludedScrollSelectors: ["nav", "aside", "[class*='sidebar']"],
       strategies: [
@@ -710,8 +747,12 @@
       userLabel: "You",
       assistantLabel: "Meta AI",
       removableSelectors: COMMON_REMOVALS,
-      headerCleanupPatterns: [/^(Meta AI|You)\s*/i],
-      preferredScrollSelectors: ["main", "[role='main']", "article[data-testid^='conversation-turn-']"],
+      headerCleanupPatterns: [/^(Meta AI|You)(?::|\n)\s*/i],
+      preferredScrollSelectors: [
+        "main",
+        "[role='main']",
+        "article[data-testid^='conversation-turn-']"
+      ],
       excludedScrollSelectors: ["nav", "aside", "[class*='sidebar']"],
       strategies: [
         {
@@ -721,7 +762,9 @@
         }
       ],
       inferAuthor(messageNode, authorElement, textContent) {
-        const turn = messageNode.getAttribute("data-turn") || messageNode.querySelector("[data-turn]")?.getAttribute("data-turn");
+        const turn =
+          messageNode.getAttribute("data-turn") ||
+          messageNode.querySelector("[data-turn]")?.getAttribute("data-turn");
         if (turn === "user") return "You";
         if (turn === "assistant") return "Meta AI";
         if (/^you\b/i.test(textContent)) return "You";
@@ -736,21 +779,35 @@
       userLabel: "You",
       assistantLabel: "Poe",
       removableSelectors: COMMON_REMOVALS,
-      headerCleanupPatterns: [/^(Poe|You)\s*/i],
-      preferredScrollSelectors: ["main", "[role='main']", "[class^='ChatMessagesView_messageTuple']"],
+      headerCleanupPatterns: [/^(Poe|You)(?::|\n)\s*/i],
+      preferredScrollSelectors: [
+        "main",
+        "[role='main']",
+        "[class^='ChatMessagesView_messageTuple']"
+      ],
       excludedScrollSelectors: ["nav", "aside", "[class*='sidebar']"],
       strategies: [
         {
           id: "class-prefix",
-          messageSelectors: ["[class^='ChatMessage_chatMessage']", "[class^='Message_botMessageBubble']", "[class^='Message_humanMessageBubble']"],
+          messageSelectors: [
+            "[class^='ChatMessage_chatMessage']",
+            "[class^='Message_botMessageBubble']",
+            "[class^='Message_humanMessageBubble']"
+          ],
           contentSelectors: ["[class^='Message_selectableText']", ".prose", ".markdown"]
         }
       ],
       inferAuthor(messageNode, authorElement, textContent) {
-        if (messageNode.querySelector("[class^='Message_botMessageBubble']") || messageNode.matches("[class^='Message_botMessageBubble']")) {
+        if (
+          messageNode.querySelector("[class^='Message_botMessageBubble']") ||
+          messageNode.matches("[class^='Message_botMessageBubble']")
+        ) {
           return "Poe";
         }
-        if (messageNode.querySelector("[class^='Message_humanMessageBubble']") || messageNode.matches("[class^='Message_humanMessageBubble']")) {
+        if (
+          messageNode.querySelector("[class^='Message_humanMessageBubble']") ||
+          messageNode.matches("[class^='Message_humanMessageBubble']")
+        ) {
           return "You";
         }
         if (/^you\b/i.test(textContent)) return "You";
@@ -759,13 +816,13 @@
     },
     {
       id: "copilot",
-      hostPatterns: ["copilot.microsoft.com", "bing.com/chat"],
+      hostPatterns: ["copilot.microsoft.com", "bing.com/chat", "www.bing.com/chat"],
       displayName: "Copilot",
       userLabel: "You",
       assistantLabel: "Copilot",
       preferPageExtraction: true,
       removableSelectors: COMMON_REMOVALS,
-      headerCleanupPatterns: [/^(Copilot|You)\s+said[\s:,-]*/i, /^(Copilot|You)\s*/i],
+      headerCleanupPatterns: [/^(Copilot|You)\s+said[\s:,-]*/i, /^(Copilot|You)(?::|\n)\s*/i],
       titleSelectors: [
         "[data-testid='conversation-title']",
         "[data-testid='chat-title']",
@@ -806,9 +863,8 @@
         }
       ],
       async extractFromPage(globalObject) {
-        const { queryAllDeep, firstMatchDeep, getCleanText, normalizeWhitespace, stableMessageKey } = app.utils;
+        const { queryAllDeep, firstMatchDeep, getCleanText } = app.utils;
         const messages = [];
-        const seen = new Set();
         const mainRoot = globalObject.document.querySelector("main") || globalObject.document.body;
         const fallbackSelectors = [
           "[data-testid*='message']",
@@ -821,45 +877,42 @@
           cibMessage: ["cib-message"],
           sharedContent: ["cib-shared"],
           articleLike: ["article", "[role='article']"],
-          testIdMessage: ["[data-testid*='message']", "[data-testid*='Message']", "[data-testid*='turn']"],
-          promptLike: ["textarea[data-testid='composer-input']", "#userInput", "[placeholder*='Message Copilot']"]
+          testIdMessage: [
+            "[data-testid*='message']",
+            "[data-testid*='Message']",
+            "[data-testid*='turn']"
+          ],
+          promptLike: [
+            "textarea[data-testid='composer-input']",
+            "#userInput",
+            "[placeholder*='Message Copilot']"
+          ]
         };
         const candidateCounts = Object.fromEntries(
-          Object.entries(selectorGroups).map(([key, selectors]) => [key, queryAllDeep(globalObject.document, selectors).length])
+          Object.entries(selectorGroups).map(([key, selectors]) => [
+            key,
+            queryAllDeep(globalObject.document, selectors).length
+          ])
         );
-        const titleCandidates = (this.titleSelectors || []).map((selector) => {
-          const node = globalObject.document.querySelector(selector) || firstMatchDeep(globalObject.document, [selector]);
-          const text = normalizeWhitespace(node?.textContent || node?.innerText || "");
-          return {
-            selector,
-            text: text.slice(0, 160)
-          };
-        }).filter((entry) => entry.text);
-        
         const messageNodes = queryAllDeep(mainRoot, ["cib-message"]);
-        
-        messageNodes.forEach((node, index) => {
+
+        messageNodes.forEach((node) => {
           const type = node.getAttribute("type");
           const author = type === "bot" ? "Copilot" : type === "user" ? "You" : "Copilot";
-          
+
           const contentNode = firstMatchDeep(node, ["cib-shared", "div", "p"]) || node;
           const content = getCleanText(contentNode, this);
-          
-          if (content && content.length > 2) {
+
+          if (content) {
             const message = {
               author,
               content,
               strategy: "copilot-shadow"
             };
-            const key = stableMessageKey(message);
-            if (!seen.has(key)) {
-              seen.add(key);
-              messages.push(message);
-            }
+            messages.push(message);
           }
         });
 
-        const fallbackSampleTexts = [];
         if (messages.length === 0) {
           const fallbackNodes = queryAllDeep(mainRoot, fallbackSelectors).filter((node) => {
             if (!node.closest("main")) {
@@ -877,13 +930,6 @@
           fallbackNodes.forEach((node, index) => {
             const content = getCleanText(node, this);
 
-            if (fallbackSampleTexts.length < 8) {
-              fallbackSampleTexts.push({
-                testId: node.getAttribute("data-testid") || "",
-                text: content.slice(0, 160)
-              });
-            }
-
             if (!isLikelyCopilotMessageText(content)) {
               return;
             }
@@ -893,15 +939,13 @@
               content,
               strategy: "copilot-fallback"
             };
-            const key = stableMessageKey(message);
-            if (!seen.has(key)) {
-              seen.add(key);
-              messages.push(message);
-            }
+            messages.push(message);
           });
         }
-        
-        const normalizedMessages = messages.some((message) => message.strategy === "copilot-fallback")
+
+        const normalizedMessages = messages.some(
+          (message) => message.strategy === "copilot-fallback"
+        )
           ? collapseAdjacentCopilotFallbackMirrors(messages, this)
           : messages;
 
@@ -912,9 +956,7 @@
           messages: normalizedMessages,
           score: normalizedMessages.length * 15,
           diagnostics: {
-            candidateCounts,
-            titleCandidates,
-            fallbackSampleTexts
+            candidateCounts
           }
         };
       },
@@ -934,13 +976,18 @@
       userLabel: "You",
       assistantLabel: "Phind",
       removableSelectors: COMMON_REMOVALS,
-      headerCleanupPatterns: [/^(Phind|You)\s*/i],
+      headerCleanupPatterns: [/^(Phind|You)(?::|\n)\s*/i],
       preferredScrollSelectors: ["main", "[role='main']", "[data-testid='home-container']"],
       excludedScrollSelectors: ["nav", "aside", "[class*='sidebar']"],
       strategies: [
         {
           id: "aria-labels",
-          messageSelectors: ["div[aria-label='User Message']", "div[aria-label='Phind Response']", "div.user-message-container", "div.phind-response-container"],
+          messageSelectors: [
+            "div[aria-label='User Message']",
+            "div[aria-label='Phind Response']",
+            "div.user-message-container",
+            "div.phind-response-container"
+          ],
           contentSelectors: [".prose", ".markdown", "div.message-text"]
         }
       ],
@@ -956,18 +1003,26 @@
     },
     {
       id: "you",
-      hostPatterns: ["you.com"],
+      hostPatterns: ["you.com", "www.you.com"],
       displayName: "You.com",
       userLabel: "You",
       assistantLabel: "You.com",
       removableSelectors: COMMON_REMOVALS,
-      headerCleanupPatterns: [/^(You\.com|You)\s*/i],
-      preferredScrollSelectors: ["main", "[role='main']", "#chatHistory", "[data-testid='chat-history-list']"],
+      headerCleanupPatterns: [/^(You\.com|You)(?::|\n)\s*/i],
+      preferredScrollSelectors: [
+        "main",
+        "[role='main']",
+        "#chatHistory",
+        "[data-testid='chat-history-list']"
+      ],
       excludedScrollSelectors: ["nav", "aside", "[class*='sidebar']"],
       strategies: [
         {
           id: "data-testids",
-          messageSelectors: ["[data-testid='youchat-answer']", "[data-testid='youchat-user-query']"],
+          messageSelectors: [
+            "[data-testid='youchat-answer']",
+            "[data-testid='youchat-user-query']"
+          ],
           contentSelectors: [".markdown-body", ".prose", "p", "div"]
         }
       ],
@@ -981,41 +1036,51 @@
     }
   ];
 
+  async function providerRequest(globalObject, url, signal, headers) {
+    if (new URL(url).origin !== globalObject.location.origin) throw Error("Wrong provider origin");
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    const timeout = setTimeout(abort, 12_000);
+    try {
+      const response = await globalObject.fetch(url, {
+        method: "GET",
+        credentials: "same-origin",
+        redirect: "error",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        signal: controller.signal,
+        headers
+      });
+      if (!response.ok || Number(response.headers?.get("content-length")) > 64 * 1024 * 1024)
+        throw Error("Provider unavailable");
+      return await response.json();
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", abort);
+    }
+  }
+
   function formatClaudeApiContent(items) {
+    if (!Array.isArray(items)) return "";
     return items
       .map((item) => {
-        if (!item || !item.type) {
-          return "";
-        }
-
-        if (item.type === "text") {
-          return item.text || "";
-        }
-
+        if (!item || item.is_hidden) return "";
+        if (item.type === "text") return typeof item.text === "string" ? item.text : "";
         if (item.type === "thinking") {
-          return `<think>\n${item.thinking || ""}\n</think>`;
+          // Only the visible summary, never a provider's private thinking field.
+          return typeof item.summary === "string" ? item.summary : "";
         }
-
-        if (item.type === "tool_use") {
-          const language = item.input?.language || "";
-          const content = item.input?.content;
-          if (typeof content === "string" && content.trim()) {
-            return `\`\`\`${language}\n${content}\n\`\`\``;
-          }
-
-          return `\`\`\`json\n${JSON.stringify(item.input || {}, null, 2)}\n\`\`\``;
+        if (item.type === "tool_use" && typeof item.input?.content === "string") {
+          return app.utils.fence(item.input.content, item.input.language);
         }
-
         if (item.type === "tool_result") {
-          const resultContent = Array.isArray(item.content)
+          return Array.isArray(item.content)
             ? formatClaudeApiContent(item.content)
             : typeof item.content === "string"
               ? item.content
-              : JSON.stringify(item.content || {}, null, 2);
-
-          return `<${item.name || "tool_result"}>\n${resultContent}\n</${item.name || "tool_result"}>`;
+              : "";
         }
-
         return "";
       })
       .filter(Boolean)
@@ -1029,11 +1094,7 @@
     }
 
     const searchParams = new URLSearchParams(locationObject.search);
-    return (
-      searchParams.get("chat_session_id") ||
-      searchParams.get("session_id") ||
-      ""
-    );
+    return searchParams.get("chat_session_id") || searchParams.get("session_id") || "";
   }
 
   function getDeepSeekToken(globalObject, getCookieValue) {
@@ -1065,15 +1126,18 @@
       "x-app-version": globalObject.localStorage.getItem("dscs_app_version") || "20241129.1",
       "x-client-locale": globalObject.localStorage.getItem("dscs_client_locale") || "en_US",
       "x-client-platform": "web",
-      "x-client-version": globalObject.localStorage.getItem("dscs_client_version") || "1.3.0-auto-resume",
-      "accept-language": globalObject.localStorage.getItem("dscs_accept_language") || "en-US,en;q=0.9",
+      "x-client-version":
+        globalObject.localStorage.getItem("dscs_client_version") || "1.3.0-auto-resume",
+      "accept-language":
+        globalObject.localStorage.getItem("dscs_accept_language") || "en-US,en;q=0.9",
       "cache-control": "no-cache",
       pragma: "no-cache"
     };
   }
 
   function inferDeepSeekApiAuthor(message) {
-    const role = `${message?.role || message?.sender || message?.author || message?.type || ""}`.toLowerCase();
+    const role =
+      `${message?.role || message?.sender || message?.author || message?.type || ""}`.toLowerCase();
 
     if (["assistant", "bot", "deepseek", "model"].includes(role)) {
       return "DeepSeek";
@@ -1114,7 +1178,7 @@
       }
     });
 
-    if (title && title.length > 10) {
+    if (bestAnswer && title && title.length > 10) {
       messages.push({
         author: "You",
         content: title,
@@ -1133,142 +1197,213 @@
     return messages;
   }
 
-  function extractChatGptStateMessages(globalObject) {
-    const { collectStatePayloads, flattenStateText, normalizeWhitespace, walkStateObjects } = app.utils;
-    const messages = [];
-    const seen = new Set();
-    let title = "";
-
-    collectStatePayloads(globalObject).forEach(({ value }) => {
-      // Direct path for shared conversations or SEO titles in __NEXT_DATA__
-      const possibleTitle = value?.props?.pageProps?.serverResponse?.data?.title ||
-                            value?.props?.pageProps?.gizmo?.gizmo?.display_name;
-      if (possibleTitle && !title) {
-        title = normalizeWhitespace(possibleTitle);
+  function metadata(id, parentId, model, date) {
+    const result = {};
+    for (const [key, value] of Object.entries({ id, parentId, model })) {
+      if (
+        (typeof value === "string" || Number.isSafeInteger(value)) &&
+        /^[\w./:+-]{1,160}$/.test(value)
+      ) {
+        result[key] = String(value);
       }
+    }
+    const millis =
+      typeof date === "number"
+        ? date * 1000
+        : typeof date === "string" && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d\d:\d\d)$/.test(date)
+          ? Date.parse(date)
+          : NaN;
+    if (Number.isFinite(millis) && Math.abs(millis) <= 8.64e15)
+      result.timestamp = new Date(millis).toISOString();
+    return result;
+  }
 
-      walkStateObjects(value, (node) => {
-        // Look for title property in state objects that look like conversation metadata
-        if (!title && typeof node?.title === "string" && node.title.length > 2 && node.id && node.create_time) {
-          title = normalizeWhitespace(node.title);
-        }
+  // Follow explicit parent pointers. Object iteration order is not branch order.
+  // Never flatten alternate responses into the current conversation.
+  function ancestry(nodes, current, parent) {
+    const result = [];
+    const seen = new Set();
+    while (current && current !== "00000000-0000-4000-8000-000000000000") {
+      if (seen.has(current) || !nodes.has(current)) throw Error("Incomplete branch");
+      seen.add(current);
+      const node = nodes.get(current);
+      result.push(node);
+      current = parent(node);
+      if (current === undefined) throw Error("Missing parent");
+    }
+    return result.reverse();
+  }
 
-        const message = node?.message && typeof node.message === "object" ? node.message : node;
-        const role = message?.author?.role || message?.role || "";
-        if (!["user", "assistant"].includes(role)) {
-          return;
-        }
-
-        const content = normalizeWhitespace(
-          flattenStateText(message?.content) ||
-            flattenStateText(message?.parts) ||
-            flattenStateText(message)
-        );
-
-        if (!content) {
-          return;
-        }
-
-        const uniqueKey = `${message.id || message.message_id || role}:${content.slice(0, 160)}`;
-        if (seen.has(uniqueKey)) {
-          return;
-        }
-
-        seen.add(uniqueKey);
-        messages.push({
-          author: role === "assistant" ? "ChatGPT" : "You",
-          content,
-          strategy: "chatgpt-state"
-        });
+  function extractChatGptStateMessages(globalObject) {
+    const { collectStatePayloads, flattenStateText, normalizeWhitespace } = app.utils;
+    const chatId = globalObject.location.pathname.match(/\/(?:c|share)\/([\w-]+)\/?$/)?.[1];
+    if (!chatId) return { messages: [] };
+    const candidates = [];
+    for (const { value } of collectStatePayloads(globalObject)) {
+      const props = value?.props?.pageProps;
+      const conversation = props?.conversation || props?.serverResponse?.data || value.conversation;
+      if (!conversation?.mapping) continue;
+      const id = conversation.conversation_id || conversation.id;
+      if (id && id !== chatId) continue;
+      if (!id && document.querySelector("[data-message-author-role]")) continue;
+      candidates.push(conversation);
+    }
+    if (candidates.length !== 1) return { messages: [] };
+    const [chat] = candidates;
+    const nodes = new Map(Object.entries(chat.mapping));
+    const leaf = chat.current_node;
+    if (!leaf && [...nodes.values()].some((n) => n?.children?.length > 1 || n?.parent))
+      return { messages: [] };
+    const rows = leaf ? ancestry(nodes, leaf, (node) => node.parent) : Array.from(nodes.values());
+    const messages = [];
+    let partial = Boolean(chat.has_more);
+    for (const { message, parent } of rows) {
+      if (!message || message.metadata?.is_visually_hidden_from_conversation) continue;
+      const role = message.author?.role || message.role;
+      if (!["user", "assistant", "tool"].includes(role)) continue;
+      if (message.recipient && message.recipient !== "all") continue;
+      if (["thoughts", "reasoning_recap", "reasoning"].includes(message.content?.content_type))
+        continue;
+      const content = flattenStateText(message.content || message.parts).trim();
+      if (
+        !content ||
+        (message.status && message.status !== "finished_successfully") ||
+        message.metadata?.finish_details?.type === "length"
+      )
+        partial = true;
+      if (!content) continue;
+      if (message.content?.parts?.some?.((part) => typeof part !== "string" && !part?.text))
+        partial = true;
+      messages.push({
+        author: role === "user" ? "You" : role === "assistant" ? "ChatGPT" : "tool",
+        content,
+        strategy: "chatgpt-state",
+        ...metadata(message.id, parent, message.metadata?.model_slug, message.create_time)
       });
-    });
-
-    return { messages, title };
+    }
+    const mounted = document.querySelectorAll("[data-message-author-role]");
+    const ids = new Set(messages.map((m) => m.id));
+    if (
+      mounted.length > messages.length ||
+      Array.from(mounted).some((node) => node.dataset.messageId && !ids.has(node.dataset.messageId))
+    ) {
+      return { messages: [] };
+    }
+    return {
+      messages,
+      title: typeof chat.title === "string" ? normalizeWhitespace(chat.title) : "",
+      branch: Boolean(leaf && (chat.id === chatId || chat.conversation_id === chatId)),
+      partial
+    };
   }
 
   function extractGeminiStateMessages(globalObject) {
-    const { collectStatePayloads, flattenStateText, normalizeWhitespace, walkStateObjects } = app.utils;
-    const messages = [];
-    const seen = new Set();
-    let title = "";
-
-    const pathSegments = globalObject.location.pathname.split("/").filter(Boolean);
-    const chatId = pathSegments.includes("c") ? pathSegments[pathSegments.indexOf("c") + 1] : null;
-
-    collectStatePayloads(globalObject).forEach(({ value }) => {
-      walkStateObjects(value, (node) => {
-        if (!node || typeof node !== "object") {
-          return;
-        }
-
-        // Look for conversation title in state
-        if (typeof node.title === "string" && node.title.length > 3 && (node.conversationId || node.serverTimestamp)) {
-          const isTargetChat = chatId && node.conversationId === chatId;
-          if (isTargetChat) {
-            title = normalizeWhitespace(node.title);
-          } else if (!title && !chatId) {
-            title = normalizeWhitespace(node.title);
+    const { collectStatePayloads, flattenStateText, normalizeWhitespace } = app.utils;
+    const chatId = globalObject.location.pathname.match(
+      /\/(?:app(?:\/c)?|share)\/([\w-]+)\/?$/
+    )?.[1];
+    const mounted = document.querySelectorAll(
+      "user-query, model-response, .query-content, .model-response"
+    );
+    for (const { value } of collectStatePayloads(globalObject)) {
+      const conversation = value.conversation;
+      if (!Array.isArray(conversation?.turns)) continue;
+      const id = conversation.conversationId || conversation.id;
+      if (id && id !== chatId) continue;
+      if (!id && mounted.length) continue;
+      const history = Array.isArray(value.history) ? value.history : [];
+      const title =
+        conversation.title ||
+        history.find((item) => !chatId || item?.conversationId === chatId)?.title;
+      const messages = [];
+      let partial = Boolean(conversation.hasMore);
+      for (const turn of conversation.turns) {
+        const add = (author, content, info = {}) => {
+          if (!content?.trim()) {
+            partial = true;
+            return;
           }
+          messages.push({ author, content: content.trim(), strategy: "gemini-state", ...info });
+        };
+        if (typeof turn.query === "string" || typeof turn.response === "string") {
+          add("You", turn.query);
+          add("Gemini", turn.response);
+          continue;
         }
-
-        if (typeof node.query === "string" || typeof node.response === "string") {
-          addGeminiMessage(messages, seen, "You", normalizeWhitespace(node.query || ""));
-          addGeminiMessage(messages, seen, "Gemini", normalizeWhitespace(node.response || ""));
-          return;
+        const role = String(turn.author || turn.role || turn.sender).toLowerCase();
+        if (!["user", "human", "model", "assistant", "gemini"].includes(role)) {
+          partial = true;
+          continue;
         }
-
-        const rawRole = `${node.author || node.role || node.sender || ""}`.toLowerCase();
-        const role =
-          rawRole === "user" || rawRole === "human"
-            ? "You"
-            : rawRole === "model" || rawRole === "assistant" || rawRole === "gemini"
-              ? "Gemini"
-              : "";
-
-        if (!role) {
-          return;
-        }
-
-        const content = normalizeWhitespace(
-          flattenStateText(node.content) ||
-            flattenStateText(node.parts) ||
-            flattenStateText(node.text) ||
-            flattenStateText(node.message)
+        add(
+          ["user", "human"].includes(role) ? "You" : "Gemini",
+          flattenStateText(turn.content || turn.parts || turn.text || turn.message),
+          metadata(turn.id, turn.parentId, turn.model, turn.timestamp)
         );
-
-        addGeminiMessage(messages, seen, role, content);
-      });
-    });
-
-    return { messages, title };
-  }
-
-  function addGeminiMessage(messages, seen, author, content) {
-    if (!content) {
-      return;
+      }
+      if (messages.length && mounted.length <= messages.length)
+        return {
+          messages,
+          title: typeof title === "string" ? normalizeWhitespace(title) : "",
+          partial
+        };
     }
+    return { messages: [] };
+  }
 
-    const uniqueKey = `${author}:${content.slice(0, 160)}`;
-    if (seen.has(uniqueKey)) {
-      return;
-    }
-
-    seen.add(uniqueKey);
-    messages.push({
-      author,
-      content,
-      strategy: "gemini-state"
+  for (const [id, displayName, hostPatterns] of [
+    ["qwen", "Qwen Chat", ["chat.qwen.ai", "qwen.ai"]],
+    ["kimi", "Kimi", ["kimi.moonshot.cn", "kimi.com"]]
+  ]) {
+    adapters.push({
+      id,
+      hostPatterns,
+      displayName,
+      userLabel: "You",
+      assistantLabel: displayName,
+      removableSelectors: COMMON_REMOVALS,
+      headerCleanupPatterns: [],
+      titleSelectors: ["[data-testid='chat-title']", "title"],
+      preferredScrollSelectors: ["main"],
+      excludedScrollSelectors: ["aside", "nav"],
+      strategies: [
+        {
+          id: "experimental-role",
+          messageSelectors: [
+            "[data-message-author-role]",
+            "[data-role='user']",
+            "[data-role='assistant']",
+            ".chat-content-item-user",
+            ".chat-content-item-assistant",
+            ".segment-user",
+            ".segment-assistant"
+          ],
+          contentSelectors: [".markdown", ".prose", ".message-content"]
+        }
+      ],
+      inferAuthor(node) {
+        return node.matches(
+          "[data-message-author-role='user'], [data-role='user'], .chat-content-item-user, .segment-user"
+        )
+          ? "You"
+          : displayName;
+      }
     });
   }
 
-  function findAdapter(hostname) {
-    return adapters.find((adapter) =>
-      adapter.hostPatterns.some((pattern) => hostname.includes(pattern))
-    ) || null;
+  function findAdapter(hostname, pathname = globalScope.location.pathname) {
+    return (
+      adapters.find((adapter) =>
+        adapter.hostPatterns.some((pattern) => {
+          const [host, path] = pattern.split("/");
+          return (
+            hostname.toLowerCase() === host &&
+            (!path || pathname === "/" + path || pathname.startsWith("/" + path + "/"))
+          );
+        })
+      ) || null
+    );
   }
 
-  app.platforms = {
-    adapters,
-    findAdapter
-  };
+  app.platforms = { adapters, findAdapter };
 })(window);
