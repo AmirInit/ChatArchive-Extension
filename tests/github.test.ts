@@ -25,7 +25,16 @@ const archive: Archive = {
   title: "نمونه Example",
   hash: "b".repeat(64),
   completeness: "complete",
-  files: { "conversation.md": "# نمونه", "conversation.json": "{}", "metadata.json": "{}" }
+  files: {
+    "conversation.md": "# نمونه",
+    "conversation.json": "{}",
+    "metadata.json": JSON.stringify({
+      id: "a".repeat(64),
+      schema: "chatarchive.archive/v1",
+      messageCount: 2,
+      extraction: { completeness: "complete" }
+    })
+  }
 };
 const changed = {
   ...archive,
@@ -541,4 +550,80 @@ test("internal REST client rejects requests outside the repository and selected 
     /Unsupported/
   );
   assert.equal(gh.writes.length, 0);
+});
+
+test("publication blocks a tail, lost Writing Block, shorter message or weaker provenance at the same identity", async () => {
+  const gh = await setup();
+  const rows = Array.from({ length: 30 }, (_, i) => ({
+    id: "row" + i,
+    author: i % 2 ? "ChatGPT" : "You",
+    content: "turn " + i + " example"
+  }));
+  const make = async (
+    messages: typeof rows,
+    startVerified = true,
+    rich = true,
+    title = "Synthetic"
+  ) => {
+    const current = messages.map((m, i) => ({
+      ...m,
+      ...(i === 1 && rich
+        ? { rich: [{ kind: "writing" as const, start: 0, end: m.content.length }] }
+        : {})
+    }));
+    return pack(
+      await normalize(
+        {
+          provider: "chatgpt",
+          url: "https://chatgpt.com/g/g-p-example/c/thread",
+          strategy: "combined",
+          source: "dom",
+          completeness: "unverified",
+          startVerified,
+          title: "Example",
+          messages: current
+        },
+        { title, selected: new Set(current.keys()) }
+      ),
+      "both"
+    );
+  };
+  const initial = await review(profile, "", await make(rows));
+  await initial.publish("save");
+  const before = new Map(gh.files);
+  for (const item of [
+    await make(rows.slice(-6)),
+    await make(rows, false),
+    await make(rows, true, false),
+    await make(rows.map((m, i) => (i === 1 ? { ...m, content: "x" } : m)))
+  ]) {
+    await assert.rejects(review(profile, "", item), /existing archive is protected/);
+  }
+  assert.deepEqual(gh.files, before);
+  assert.equal(gh.writes.length, 3);
+  const rename = await review(profile, "", await make(rows, true, true, "New title"));
+  assert.equal(rename.action, "update");
+  assert.deepEqual(rename.paths, initial.paths);
+});
+
+test("legacy v1 metadata counts protect a longer archive and malformed metadata fails closed", async () => {
+  for (const bad of [false, true]) {
+    const gh = await setup();
+    const metadata = JSON.stringify({
+      id: archive.id,
+      schema: "chatarchive.archive/v1",
+      messageCount: 30,
+      extraction: { completeness: "complete" }
+    });
+    const initial = await review(profile, "", {
+      ...archive,
+      files: { ...archive.files, "metadata.json": bad ? "invalid" : metadata }
+    });
+    await initial.publish("old");
+    await assert.rejects(
+      review(profile, "", changed),
+      bad ? /verify archive metadata/ : /existing archive is protected/
+    );
+    assert.equal(gh.writes.length, 3);
+  }
 });

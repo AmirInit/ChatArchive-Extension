@@ -97,6 +97,78 @@ async function readIndex(client: Api, id: string, archive: Archive): Promise<Ind
   }
 }
 
+// Read the indexed metadata by object ID once when a write would replace it.
+// A failed or unsupported comparison must not fall through to a write.
+async function protectExisting(client: Api, old: Index, archive: Archive) {
+  const oid = old.blobs["metadata.json"];
+  if (!oid) throw damaged();
+  const file = await client.get<{ encoding: string; content: string }>("/git/blobs/" + sha(oid));
+  const invalid = () =>
+    new Error("Cannot verify archive metadata. Keep the existing archive and save locally.");
+  let previous, next;
+  try {
+    if (
+      file.encoding !== "base64" ||
+      typeof file.content !== "string" ||
+      file.content.length > 1024 * 1024
+    )
+      throw invalid();
+    const bytes = Uint8Array.from(atob(file.content), (char) => char.charCodeAt(0));
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if ((await blobName(text)) !== oid) throw invalid();
+    previous = JSON.parse(text);
+    next = JSON.parse(archive.files["metadata.json"]!);
+    for (const entry of [previous, next]) {
+      if (
+        entry.schema !== "chatarchive.archive/v1" ||
+        entry.id !== archive.id ||
+        entry.extraction?.completeness !== archive.completeness ||
+        !Number.isSafeInteger(entry.messageCount) ||
+        entry.messageCount < 1
+      )
+        throw invalid();
+      const fields = entry.coverage;
+      if (fields !== undefined) {
+        if (
+          !Array.isArray(fields.omissions) ||
+          typeof fields.startVerified !== "boolean" ||
+          typeof fields.branchVerified !== "boolean"
+        )
+          throw invalid();
+        for (const key of qualityCounts)
+          if (!Number.isSafeInteger(fields[key]) || fields[key] < 0) throw invalid();
+      }
+    }
+  } catch {
+    throw invalid();
+  }
+  const before = previous.coverage,
+    after = next.coverage;
+  if (
+    next.messageCount < previous.messageCount ||
+    (before &&
+      (!after ||
+        qualityCounts.some((k) => after[k] < before[k]) ||
+        (before.startVerified && !after.startVerified) ||
+        (before.branchVerified && !after.branchVerified) ||
+        after.omissions.some((o: string) => !before.omissions.includes(o)))) ||
+    (previous.createdAtSource === "provider" && next.createdAtSource !== "provider") ||
+    (previous.modifiedAtSource === "provider" && next.modifiedAtSource !== "provider")
+  ) {
+    throw Error(
+      "This capture has fewer messages, less content or weaker evidence. The existing archive is protected. Retry full history or save locally."
+    );
+  }
+}
+const qualityCounts = [
+  "characters",
+  "writingBlocks",
+  "richBlocks",
+  "attachments",
+  "timestamps",
+  "modeled"
+] as const;
+
 type Action = "create" | "update" | "unchanged";
 
 async function inspect(
@@ -141,6 +213,7 @@ async function inspect(
       Object.keys(old.blobs).length === Object.keys(archive.files).length
         ? "unchanged"
         : "update";
+    if (action === "update") await protectExisting(client, old, archive);
   } else if (await view.tree(target)) {
     throw new Error(
       "An unindexed destination already exists. Restore its index or choose another folder."
