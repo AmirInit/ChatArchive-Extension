@@ -3,7 +3,26 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist/**", "node_modules/**", "coverage/**", "artifacts/**", ".tools/**", ".claude/**", "*.js", "scripts/**", "tests/**", "src/content/*.js", "src/popup/**", "src/print/**", "src/background/*.js"] },
+  {
+    ignores: [
+      "dist/**",
+      "test-results/**",
+      "playwright-report/**",
+      "node_modules/**",
+      "coverage/**",
+      "artifacts/**",
+      ".tools/**",
+      ".claude/**",
+      "*.js",
+      "scripts/**",
+      "tests/*.js",
+      "tests/helpers/**",
+      "src/content/exporters.js",
+      "src/popup/**",
+      "src/print/**",
+      "src/background/*.js"
+    ]
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -17,7 +36,7 @@ export default tseslint.config(
   {
     // Legacy IIFE content scripts and popup: plain browser JS.
     files: ["src/content/*.js", "src/popup/*.js", "src/print/*.js", "src/background/*.js"],
-    languageOptions: { sourceType: "script", globals: { ...globals.browser, chrome: "readonly" } },
+    languageOptions: { sourceType: "module", globals: { ...globals.browser, chrome: "readonly" } },
     rules: { "no-unused-vars": ["warn", { args: "none" }] }
   },
   {

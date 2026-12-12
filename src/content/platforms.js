@@ -896,7 +896,7 @@
         );
         const messageNodes = queryAllDeep(mainRoot, ["cib-message"]);
 
-        messageNodes.forEach((node, index) => {
+        messageNodes.forEach((node) => {
           const type = node.getAttribute("type");
           const author = type === "bot" ? "Copilot" : type === "user" ? "You" : "Copilot";
 

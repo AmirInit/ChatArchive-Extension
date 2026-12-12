@@ -59,14 +59,27 @@ export async function readSettings() {
   return value;
 }
 
+// Extension storage can return object keys in sorted order. Array order still matters.
+function comparable(value: unknown) {
+  return JSON.stringify(value, (_, item) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.keys(item)
+            .sort()
+            .map((key) => [key, item[key]])
+        )
+      : item
+  );
+}
+
 // Never let another open review tab restore an old profile or undo unrelated changes.
 export function mergePreferences(before: Settings, after: Settings, latest: Settings): Settings {
   const merged = { ...latest };
   for (const key of Object.keys(after) as (keyof Settings)[]) {
-    const old = JSON.stringify(before[key]);
-    const next = JSON.stringify(after[key]);
+    const old = comparable(before[key]);
+    const next = comparable(after[key]);
     if (old === next) continue;
-    const current = JSON.stringify(latest[key]);
+    const current = comparable(latest[key]);
     if (current !== old && current !== next)
       throw Error(
         "Preferences changed in another tab. Reopen settings before changing the same preference."

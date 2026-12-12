@@ -50,3 +50,24 @@ test("context bundle uses quoted selected evidence and explicit notes without ra
   assert.doesNotMatch(bundle, /Omit this|claude\.ai/);
   assert.equal(contextBundle(data), bundle);
 });
+
+test("storage key ordering is not a competing edit", () => {
+  const value = migrate({});
+  const profile = {
+    owner: "example",
+    repo: "synthetic",
+    root: "archive",
+    branch: "main",
+    folder: "",
+    branches: ["main"],
+    recent: [],
+    favorites: []
+  };
+  const before = { ...value, profiles: [profile] };
+  const reordered = {
+    ...value,
+    profiles: [Object.fromEntries(Object.entries(profile).reverse()) as typeof profile]
+  };
+  const next = { ...value, profiles: [{ ...profile, folder: "work" }] };
+  assert.deepEqual(mergePreferences(before, next, reordered), next);
+});

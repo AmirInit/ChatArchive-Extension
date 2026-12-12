@@ -8,3 +8,7 @@ popup.html
 sidepanel.html
 tests/fixtures
 *.md
+
+test-results
+playwright-report
+.tools

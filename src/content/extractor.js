@@ -214,7 +214,7 @@
     const title = collectTitle(root, adapter);
     let partial = false;
     let expected = 0;
-    let strategyId = "none";
+    let strategyId;
     let lastPosition = null;
     let steps = 0;
     const interrupted = () => control.stopRequested || Date.now() >= deadline || ++steps > 1200;
