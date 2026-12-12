@@ -1,6 +1,6 @@
 # Contributing
 
-Start with [development](docs/development.md), [architecture](docs/architecture.md) and the [handoff](docs/project-status.md). Work in a focused branch, preserve MIT notices and open a reviewable pull request against this independent project. Check licenses and record pinned references before bringing in code. For noncommercial references restrict review to documented capabilities.
+Start with [development](docs/development.md), [architecture](docs/architecture.md) and the [handoff](docs/project-status.md). Maintainers validate focused commits and push directly to main. No pull request is required for ordinary maintenance. Preserve MIT notices and existing history. External contributors can open an issue to coordinate changes. Check licenses and record pinned references before bringing in code. For noncommercial references restrict review to documented capabilities.
 
 Use English identifiers, technical docs and commit messages. Include synthetic regression tests with behavior changes. For provider fixes include origin and navigation negatives, repeated messages, a scoped strategy, truncation behavior and a clear statement about live verification. Review least privilege, error handling and time and memory bounds. Update schema docs on contract changes.
 
