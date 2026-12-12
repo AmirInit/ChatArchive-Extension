@@ -6,6 +6,8 @@
 // Import all content script modules - they self-register on window.ChatArchive
 import "./namespace.js";
 import "./utils.js";
+import "./time.js";
+import "./chatgpt.js";
 import "./platforms.js";
 import "./extractor.js";
 import "./runner.js";

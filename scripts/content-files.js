@@ -3,6 +3,8 @@ const path = require("node:path");
 const CONTENT_FILES = [
   "src/content/namespace.js",
   "src/content/utils.js",
+  "src/content/time.js",
+  "src/content/chatgpt.js",
   "src/content/platforms.js",
   "src/content/extractor.js",
   "src/content/exporters.js"

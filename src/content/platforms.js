@@ -229,6 +229,7 @@
           contentSelectors: [".prose", "[role='article']"]
         }
       ],
+      fetchConversation: chatGPTRequest,
       async extractFromState(globalObject) {
         const result = extractChatGptStateMessages(globalObject);
         return {
@@ -1072,8 +1073,17 @@
     }
   ];
 
-  async function providerRequest(globalObject, url, signal, headers) {
-    if (new URL(url).origin !== globalObject.location.origin) throw Error("Wrong provider origin");
+  // Enforce the decoded byte limit as well as advertised Content-Length.
+  // A single shared budget covers all pages from a paginated conversation.
+  async function providerRequest(
+    globalObject,
+    url,
+    signal,
+    headers,
+    budget = { remaining: 64 * 1024 * 1024 }
+  ) {
+    if (new URL(url).origin !== globalObject.location.origin || signal.aborted)
+      throw Error("Provider unavailable");
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal.addEventListener("abort", abort, { once: true });
@@ -1081,6 +1091,7 @@
     try {
       const response = await globalObject.fetch(url, {
         method: "GET",
+        mode: "same-origin",
         credentials: "same-origin",
         redirect: "error",
         cache: "no-store",
@@ -1088,21 +1099,219 @@
         signal: controller.signal,
         headers
       });
-      if (!response.ok || Number(response.headers?.get("content-length")) > 64 * 1024 * 1024)
+      if (!response.ok) {
+        const error = Error("Provider unavailable");
+        error.status = response.status;
+        throw error;
+      }
+      if (
+        response.redirected ||
+        (response.url && response.url !== url) ||
+        Number(response.headers?.get("content-length")) > budget.remaining
+      )
         throw Error("Provider unavailable");
-      return await response.json();
+      if (!response.body?.getReader) return await response.json();
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let json = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        budget.remaining -= value.byteLength;
+        if (budget.remaining < 0 || controller.signal.aborted) throw Error("Provider unavailable");
+        json += decoder.decode(value, { stream: true });
+      }
+      return JSON.parse(json + decoder.decode());
     } finally {
       clearTimeout(timeout);
       signal.removeEventListener("abort", abort);
+      controller.abort();
     }
+  }
+
+  // This is the site's undocumented, same-origin read path. No site token is
+  // retained beyond this single capture or sent across the extension port.
+  async function chatGPTRequest(scope, signal, options = {}) {
+    const target = scope.location.href;
+    const origin = "https://chatgpt.com";
+    const id = scope.location.pathname.match(/^\/(?:g\/[^/]+\/)?c\/([\w-]{1,160})\/?$/)?.[1];
+    if (!id || scope.location.origin !== origin || typeof scope.fetch !== "function")
+      return { messages: [] };
+    const deadline = Date.now() + 60_000;
+    function guard() {
+      if (signal.aborted || scope.location.href !== target || Date.now() > deadline)
+        throw Error("Provider unavailable");
+    }
+    guard();
+    const { accessToken } = await providerRequest(
+      scope,
+      origin + "/api/auth/session",
+      signal,
+      { accept: "application/json" },
+      { remaining: 256 * 1024 }
+    );
+    if (typeof accessToken !== "string" || !/^[\w.~/+=-]{1,32768}$/.test(accessToken))
+      throw Error("Provider unavailable");
+    const headers = { authorization: "Bearer " + accessToken, accept: "application/json" };
+    const budget = { remaining: 64 * 1024 * 1024 };
+    const get = async (path) => {
+      guard();
+      const result = await providerRequest(scope, origin + path, signal, headers, budget);
+      guard();
+      const ids = [result?.conversation_id, result?.conversationId, result?.id].filter(
+        (v) => v != null
+      );
+      if (!ids.length || ids.some((v) => v !== id)) throw Error("Unexpected conversation");
+      return result;
+    };
+    const pages = "/backend-api/conversations/" + id + "?num_turns=100";
+    let chat;
+    try {
+      chat = await get("/backend-api/conversation/" + id);
+    } catch (error) {
+      if (error.status !== 404 && error.status !== 405) throw error;
+      chat = await get(pages);
+    }
+    if (!chat.mapping && Array.isArray(chat.messages) && chat.page_info?.has_previous_page) {
+      const cursors = new Set();
+      const ids = new Set(chat.messages.map((m) => m.id));
+      if (ids.size !== chat.messages.length || ids.has(undefined)) throw Error("Ambiguous page");
+      const batches = [chat.messages];
+      options.onStage?.("older");
+      let page = chat;
+      while (page.page_info?.has_previous_page === true) {
+        const cursor = page.page_info.start_cursor;
+        if (
+          typeof cursor !== "string" ||
+          !/^[\w.+/=:~-]{1,512}$/.test(cursor) ||
+          cursors.has(cursor) ||
+          batches.length >= 40 ||
+          ids.size >= 100_000
+        )
+          break;
+        cursors.add(cursor);
+        options.onProgress?.({ messageCount: ids.size, status: "older" });
+        let older;
+        try {
+          older = await get(pages + "&before=" + encodeURIComponent(cursor));
+        } catch {
+          guard();
+          break;
+        }
+        if (
+          !Array.isArray(older.messages) ||
+          !older.messages.length ||
+          older.messages.some((m) => !m?.id) ||
+          (chat.current_node && older.current_node && older.current_node !== chat.current_node)
+        )
+          break;
+        // A shared page boundary must be an ordered suffix and prefix.
+        // Arbitrary intersections can signal a branch switch or cursor gap.
+        const boundary = older.messages.findIndex((m) => ids.has(m.id));
+        if (
+          boundary !== -1 &&
+          older.messages.slice(boundary).some((m, i) => m.id !== batches.at(-1)[i]?.id)
+        )
+          break;
+        const fresh = boundary === -1 ? older.messages : older.messages.slice(0, boundary);
+        if (new Set(fresh.map((m) => m.id)).size !== fresh.length) break;
+        if (!fresh.length || fresh.length + ids.size > 100_000) break;
+        for (const m of fresh) ids.add(m.id);
+        batches.push(fresh);
+        page = older;
+      }
+      chat.messages = batches.reverse().flat();
+      chat.page_info = {
+        ...chat.page_info,
+        has_previous_page: page.page_info?.has_previous_page !== false
+      };
+    }
+    guard();
+    return reconcileDocuments(scope, app.parseChatGPT(chat, id, "chatgpt-api"));
+  }
+
+  // Resolve only message-scoped documents, never another draft or a global editor.
+  function reconcileDocuments(scope, result) {
+    if (!result.messages.length || !app.utils.hasRichContent) return result;
+    const adapter = app.platforms.findAdapter("chatgpt.com");
+    const selector =
+      "[data-message-id],[data-content-search-message-ids],[data-chatgpt-search-message-ids]";
+    const turns = scope.document.querySelectorAll(selector);
+    if (!turns.length) return result;
+    const indexed = new Map(result.messages.filter((m) => m.id).map((m) => [m.id, m]));
+    const handled = new Set();
+    let remaining =
+      64 * 1024 * 1024 - result.messages.reduce((sum, row) => sum + row.content.length, 0);
+    for (const node of turns) {
+      const id =
+        node.dataset.messageId ||
+        node.dataset.contentSearchMessageIds ||
+        node.dataset.chatgptSearchMessageIds;
+      const row = indexed.get(id);
+      if (!row || handled.has(id) || app.utils.isExcluded(node)) continue;
+      const wrapper = node.closest("[data-turn=assistant],[data-turn=user]");
+      const host = wrapper && wrapper.querySelectorAll(selector).length === 1 ? wrapper : node;
+      if (!app.utils.hasRichContent(host)) continue;
+      handled.add(id);
+      const details = {};
+      const visible = app.utils.getCleanText(host, adapter, details);
+      const documents = new Set(["writing", "document", "artifact", "canvas"]);
+      const rendered = details.rich?.filter((item) => documents.has(item.kind)) || [];
+      const provided = row.rich?.filter((item) => documents.has(item.kind)) || [];
+      if (rendered.length > 4096 || details.attachments?.length > 512)
+        throw Error("Document too large");
+      // Match each occurrence once. A second identical document can be genuine.
+      // Prefer the provider's saved edit to a DOM copy of its previous draft.
+      const unmatched = provided.slice();
+      let searchAt = 0;
+      for (const { kind, start, end } of rendered) {
+        const body = visible.slice(start, end);
+        if (!body) continue;
+        const match = unmatched.findIndex((item) => item.kind === kind);
+        if (match >= 0) {
+          searchAt = unmatched.splice(match, 1)[0].end;
+          continue;
+        }
+        const index = row.content.indexOf(body, searchAt);
+        if (index !== -1) {
+          if (!row.rich?.some((entry) => entry.start < index + body.length && entry.end > index)) {
+            (row.rich ??= []).push({ kind, start: index, end: index + body.length });
+          }
+          searchAt = index + body.length;
+          continue;
+        }
+        const offset = row.content.length + 2;
+        remaining -= 2 + body.length;
+        if (offset + body.length > 8 * 1024 * 1024 || remaining < 0)
+          throw Error("Document too large");
+        row.content += "\n\n" + body;
+        (row.rich ??= []).push({ kind, start: offset, end: row.content.length });
+        searchAt = row.content.length;
+      }
+      row.rich?.sort((l, r) => l.start - r.start);
+      for (const file of details.attachments || []) {
+        if (!row.attachments?.some((other) => other.name === file.name))
+          (row.attachments ??= []).push(file);
+      }
+      if (row.rich?.length > 4096 || row.attachments?.length > 512)
+        throw Error("Document too large");
+      for (const code of details.omissions || []) {
+        if (provided.some((item) => item.kind === code)) continue;
+        if (!row.omissions?.includes(code)) (row.omissions ??= []).push(code);
+        result.partial = true;
+      }
+    }
+    return result;
   }
 
   function normalizeClaude(data, chatId, strategy) {
     if (data.uuid && data.uuid !== chatId) throw Error("Mismatched conversation");
     let rows = data.chat_messages || [];
+    if (!Array.isArray(rows) || rows.length > 100_000) throw Error("Unsupported conversation");
     const leaf = data.current_leaf_message_uuid;
     if (leaf) {
       const nodes = new Map(rows.map((row) => [row.uuid, row]));
+      if (nodes.size !== rows.length) throw Error("Ambiguous conversation");
       rows = ancestry(nodes, leaf, (row) => row.parent_message_uuid);
     } else {
       const parents = rows.map((row) => row.parent_message_uuid).filter(Boolean);
@@ -1116,55 +1325,88 @@
         partial = true;
         continue;
       }
-      let content = formatClaudeApiContent(row.content);
-      if (!content && !row.content?.length && typeof row.text === "string") content = row.text;
-      for (const file of [...(row.files || []), ...(row.attachments || [])]) {
-        if (typeof file.file_name === "string") content += "\n\n[File: " + file.file_name + "]";
-        partial = true;
+      const assistant = row.sender === "assistant";
+      let content = "";
+      const rich = [];
+      const omissions = new Set();
+      const attachments = [];
+      function add(value, kind) {
+        if (!value || typeof value !== "string") return;
+        if (content) content += "\n\n";
+        const start = content.length;
+        content += value;
+        if (kind) rich.push({ kind, start, end: content.length });
       }
-      if (row.stop_reason === "max_tokens" || row.truncated || !content.trim()) partial = true;
-      if (!content.trim()) continue;
+      const read = (item, depth = 0) => {
+        if (!item || item.is_hidden) return;
+        if (item.type === "text") add(item.text);
+        else if (item.type === "thinking") add(item.summary, "summary");
+        else if (item.type === "tool_result" && depth < 4) {
+          if (Array.isArray(item.content)) for (const child of item.content) read(child, depth + 1);
+          else add(item.content);
+        } else if (item.type === "tool_use" && typeof item.input?.content === "string") {
+          add(
+            app.utils.fence(item.input.content, item.input.language),
+            item.name === "artifacts" ? "artifact" : "code"
+          );
+        } else if (item.type === "artifact" || item.type === "document") {
+          const body = item.content || item.text;
+          if (typeof body === "string" && body) add(body, item.type);
+          else omissions.add(item.type);
+        } else omissions.add("unsupported");
+      };
+      if (Array.isArray(row.content) && row.content.length)
+        for (const item of row.content) read(item);
+      else add(row.text);
+      for (const file of [...(row.files || []), ...(row.attachments || [])]) {
+        const name = file.file_name || file.name;
+        if (typeof name === "string" && name.trim()) {
+          const ref = { name: name.slice(0, 512) };
+          if (Number.isSafeInteger(file.size) && file.size >= 0) ref.size = file.size;
+          if (
+            typeof file.mime_type === "string" &&
+            /^[\w.+-]{1,64}\/[\w.+-]{1,96}$/.test(file.mime_type)
+          )
+            ref.mimeType = file.mime_type;
+          attachments.push(ref);
+          add("[File: " + ref.name + "]");
+        }
+        omissions.add("attachment");
+      }
+      if (row.stop_reason === "max_tokens" || row.truncated) omissions.add("truncated");
+      if (omissions.size || !content.trim()) partial = true;
+      if (!content.trim() && !omissions.size) continue;
       messages.push({
-        author: row.sender === "assistant" ? "Claude" : "You",
-        content: content.trim(),
+        author: assistant ? "Claude" : "You",
+        content: content || "[Message content unavailable]",
         strategy,
-        ...metadata(row.uuid, row.parent_message_uuid, row.model, row.created_at)
+        ...metadata(
+          row.uuid,
+          row.parent_message_uuid,
+          assistant ? row.model : undefined,
+          row.created_at
+        ),
+        ...(rich.length ? { rich } : {}),
+        ...(attachments.length ? { attachments } : {}),
+        ...(omissions.size ? { omissions: Array.from(omissions) } : {})
       });
     }
+    const branch = Boolean(
+      strategy === "claude-api" && leaf && data.uuid === chatId && !data.has_more
+    );
     return {
       strategyId: strategy,
       messages,
       partial,
+      historyPartial: Boolean(data.has_more),
       title: typeof data.name === "string" ? data.name : "",
-      branch: Boolean(strategy === "claude-api" && leaf && data.uuid === chatId),
+      createdAt: app.timestamp(data.created_at),
+      modifiedAt: app.timestamp(data.updated_at),
+      branch,
+      startVerified: branch,
+      ...(branch && !partial ? { expected: messages.length } : {}),
       score: messages.length * 20
     };
-  }
-
-  function formatClaudeApiContent(items) {
-    if (!Array.isArray(items)) return "";
-    return items
-      .map((item) => {
-        if (!item || item.is_hidden) return "";
-        if (item.type === "text") return typeof item.text === "string" ? item.text : "";
-        if (item.type === "thinking") {
-          // Only the visible summary, never a provider's private thinking field.
-          return typeof item.summary === "string" ? item.summary : "";
-        }
-        if (item.type === "tool_use" && typeof item.input?.content === "string") {
-          return app.utils.fence(item.input.content, item.input.language);
-        }
-        if (item.type === "tool_result") {
-          return Array.isArray(item.content)
-            ? formatClaudeApiContent(item.content)
-            : typeof item.content === "string"
-              ? item.content
-              : "";
-        }
-        return "";
-      })
-      .filter(Boolean)
-      .join("\n\n");
   }
 
   function getDeepSeekSessionId(locationObject) {
@@ -1286,14 +1528,8 @@
         result[key] = String(value);
       }
     }
-    const millis =
-      typeof date === "number"
-        ? date * 1000
-        : typeof date === "string" && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d\d:\d\d)$/.test(date)
-          ? Date.parse(date)
-          : NaN;
-    if (Number.isFinite(millis) && Math.abs(millis) <= 8.64e15)
-      result.timestamp = new Date(millis).toISOString();
+    const stamp = app.timestamp(date);
+    if (stamp) result.timestamp = stamp;
     return result;
   }
 
@@ -1314,90 +1550,31 @@
   }
 
   function extractChatGptStateMessages(globalObject) {
-    const { collectStatePayloads, flattenStateText, normalizeWhitespace } = app.utils;
-    const chatId = globalObject.location.pathname.match(/\/(?:c|share)\/([\w-]+)\/?$/)?.[1];
+    const { collectStatePayloads } = app.utils;
+    const chatId = globalObject.location.pathname.match(
+      /^\/(?:g\/[^/]+\/)?(?:c|share)\/([\w-]{1,160})\/?$/
+    )?.[1];
     if (!chatId) return { messages: [] };
     const candidates = [];
     for (const { value, source } of collectStatePayloads(globalObject)) {
       const props = value?.props?.pageProps;
       const conversation =
-        props?.conversation ||
-        props?.serverResponse?.data ||
-        value.conversation ||
-        (value.mapping && value.current_node && value.conversation_id === chatId ? value : null);
-      if (!conversation?.mapping) continue;
+        props?.conversation || props?.serverResponse?.data || value.conversation || value;
+      if (!conversation?.mapping && !Array.isArray(conversation?.messages)) continue;
       const id = conversation.conversation_id || conversation.conversationId || conversation.id;
       if (id && id !== chatId) continue;
-      if (
-        [conversation.conversation_id, conversation.conversationId].some(
-          (value) => value && value !== chatId
-        )
-      )
-        continue;
-      if (!id && source !== "script#__NEXT_DATA__" && source !== "window.__NEXT_DATA__") continue;
-      if (!id && document.querySelector("[data-message-author-role]")) continue;
+      if (!id) {
+        if (!["script#__NEXT_DATA__", "window.__NEXT_DATA__"].includes(source)) continue;
+        const adapter = app.platforms.findAdapter("chatgpt.com");
+        if (globalObject.document.querySelector(adapter.turnSelector)) continue;
+      }
       candidates.push(conversation);
     }
     if (candidates.length !== 1) return { messages: [] };
-    const [chat] = candidates;
-    const nodes = new Map(Object.entries(chat.mapping));
-    const leaf = chat.current_node || chat.currentNode;
-    if (!leaf && [...nodes.values()].some((n) => n?.children?.length > 1 || n?.parent))
-      return { messages: [] };
-    const rows = leaf ? ancestry(nodes, leaf, (node) => node.parent) : Array.from(nodes.values());
-    const messages = [];
-    let partial = Boolean(chat.has_more);
-    for (const { message, parent } of rows) {
-      if (!message || message.metadata?.is_visually_hidden_from_conversation) continue;
-      const role = message.author?.role || message.role;
-      if (!["user", "assistant", "tool"].includes(role)) continue;
-      if (message.recipient && message.recipient !== "all") continue;
-      if (
-        [
-          "thoughts",
-          "reasoning_recap",
-          "reasoning",
-          "user_editable_context",
-          "model_editable_context"
-        ].includes(message.content?.content_type)
-      )
-        continue;
-      const content = flattenStateText(message.content || message.parts).trim();
-      if (
-        !content ||
-        (message.status && message.status !== "finished_successfully") ||
-        message.metadata?.finish_details?.type === "length"
-      )
-        partial = true;
-      if (!content) continue;
-      if (message.content?.parts?.some?.((part) => typeof part !== "string" && !part?.text))
-        partial = true;
-      messages.push({
-        author: role === "user" ? "You" : role === "assistant" ? "ChatGPT" : "tool",
-        content,
-        strategy: "chatgpt-state",
-        ...metadata(message.id, parent, message.metadata?.model_slug, message.create_time)
-      });
-    }
-    const mounted = app.utils
-      .queryAll(document, "[data-message-author-role]")
-      .filter((node) => !app.utils.isExcluded(node));
-    const ids = new Set(messages.map((m) => m.id));
-    if (
-      mounted.length > messages.length ||
-      Array.from(mounted).some((node) => node.dataset.messageId && !ids.has(node.dataset.messageId))
-    ) {
-      return { messages: [] };
-    }
-    return {
-      messages,
-      title: typeof chat.title === "string" ? normalizeWhitespace(chat.title) : "",
-      branch: Boolean(
-        leaf &&
-        (chat.id === chatId || chat.conversation_id === chatId || chat.conversationId === chatId)
-      ),
-      partial
-    };
+    return reconcileDocuments(
+      globalObject,
+      app.parseChatGPT(candidates[0], chatId, "chatgpt-state", true)
+    );
   }
 
   function extractGeminiStateMessages(globalObject) {
@@ -1433,8 +1610,12 @@
           messages.push({ author, content: content.trim(), strategy: "gemini-state", ...info });
         };
         if (typeof turn.query === "string" || typeof turn.response === "string") {
-          add("You", turn.query);
-          add("Gemini", turn.response);
+          add("You", turn.query, metadata(turn.queryId, undefined, undefined, turn.queryTimestamp));
+          add(
+            "Gemini",
+            turn.response,
+            metadata(turn.responseId, turn.queryId, turn.model, turn.responseTimestamp)
+          );
           continue;
         }
         const role = String(turn.author || turn.role || turn.sender).toLowerCase();
@@ -1445,13 +1626,21 @@
         add(
           ["user", "human"].includes(role) ? "You" : "Gemini",
           flattenStateText(turn.content || turn.parts || turn.text || turn.message),
-          metadata(turn.id, turn.parentId, turn.model, turn.timestamp)
+          metadata(
+            turn.id,
+            turn.parentId,
+            ["user", "human"].includes(role) ? undefined : turn.model,
+            turn.timestamp
+          )
         );
       }
       if (messages.length && mounted.length <= messages.length)
         return {
           messages,
           title: typeof title === "string" ? normalizeWhitespace(title) : "",
+          createdAt: app.timestamp(conversation.createdAt ?? conversation.created_at),
+          modifiedAt: app.timestamp(conversation.updatedAt ?? conversation.updated_at),
+          historyPartial: Boolean(conversation.hasMore),
           partial
         };
     }
