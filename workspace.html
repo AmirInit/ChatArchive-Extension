@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ChatArchive · Review</title>
+    <link rel="stylesheet" href="/src/ui/style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <img class="mark" alt="" />ChatArchive <span class="divider"></span
+        ><span id="section">Export workspace</span>
+      </div>
+      <div class="row">
+        <label for="theme">Theme</label
+        ><select id="theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option></select
+        ><button id="settings">Settings</button>
+      </div>
+    </header>
+    <main class="workspace">
+      <div id="status" role="status" aria-live="polite">Preparing workspace…</div>
+      <div id="loading" hidden>
+        <progress aria-label="Extracting"></progress>
+        <div class="row">
+          <button id="stop">Stop &amp; review</button><button id="cancel">Cancel</button>
+        </div>
+      </div>
+      <div id="layout">
+        <section id="capture" hidden>
+          <div class="eyebrow" id="provider"></div>
+          <label for="title">Archive title</label
+          ><input id="title" dir="auto" maxlength="300" required />
+          <div class="row spread">
+            <strong id="summary"></strong
+            ><button class="quiet" id="diagnostics">Copy diagnostics</button>
+          </div>
+          <p id="quality"></p>
+          <div class="row tools">
+            <button id="all">All</button><button id="none">None</button
+            ><button id="assistant">Assistant</button><button id="latest">Last reply</button
+            ><input
+              id="search"
+              type="search"
+              placeholder="Find text"
+              aria-label="Filter preview"
+              dir="auto"
+            />
+          </div>
+          <div id="messages"></div>
+          <div class="row spread">
+            <button id="previous">← Previous</button><span id="page"></span
+            ><button id="next">Next →</button>
+          </div>
+        </section>
+        <aside id="controls">
+          <div class="card">
+            <div class="eyebrow" id="storageLabel">Destination</div>
+            <label for="destination">Save to</label>
+            <select id="destination">
+              <option value="local">This device</option>
+              <option value="github">GitHub · private only</option>
+            </select>
+            <div id="local">
+              <label for="format">File format</label>
+              <select id="format">
+                <option value="md">Markdown</option>
+                <option value="json">JSON</option>
+                <option value="both">Markdown + JSON</option>
+                <option value="obsidian">Obsidian Markdown</option>
+                <option value="html">Offline HTML</option>
+                <option value="txt">Plain text</option>
+                <option value="csv">CSV</option>
+                <option value="pdf">PDF · print</option>
+              </select>
+              <details>
+                <summary>File options</summary>
+                <label for="template">Filename template</label
+                ><input
+                  id="template"
+                  maxlength="180"
+                  placeholder="{platform} - {title}"
+                  dir="auto"
+                /><small>{date}, {time}, {source}, {strategy}, {count}</small>
+                <label><input type="checkbox" id="metadata" checked /> Markdown metadata</label>
+              </details>
+            </div>
+            <div id="github" hidden>
+              <label for="profile">Repository profile</label
+              ><select id="profile"></select>
+              <details id="connection">
+                <summary>Connection &amp; access</summary>
+                <label for="repo">Repository URL or owner/repository</label
+                ><input id="repo" placeholder="owner/repository" autocomplete="off" />
+                <label for="root">Approved archive root</label
+                ><input id="root" value="conversations" dir="auto" />
+                <label for="token">Fine-grained GitHub token</label
+                ><input
+                  type="password"
+                  id="token"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="Session only · blank to retest"
+                />
+                <p>
+                  Limit the token to this private repository. Grant Contents read and write,
+                  Metadata read-only. Private repositories are not end-to-end encrypted. Commits can
+                  persist in history.
+                </p>
+                <div class="row">
+                  <button id="connect" class="primary">Connect / test</button
+                  ><button id="disconnect">Disconnect</button><button id="forget">Forget</button>
+                </div>
+              </details>
+              <small id="connected"></small>
+              <label for="branch">Branch</label
+              ><input id="branch" list="branches" placeholder="Repository default" /><datalist
+                id="branches"
+              ></datalist>
+              <label for="folder">Folder under <bdi id="base">root</bdi></label>
+              <div class="row">
+                <input
+                  id="folder"
+                  dir="auto"
+                  list="saved"
+                  placeholder="Optional / new path"
+                /><button id="browse">Browse</button
+                ><button id="favorite" title="Toggle favorite" aria-label="Toggle favorite">
+                  ☆
+                </button>
+              </div>
+              <datalist id="saved"></datalist>
+              <div id="browser" hidden>
+                <div class="row">
+                  <button id="up">Up</button
+                  ><input
+                    id="filter"
+                    type="search"
+                    placeholder="Filter folders"
+                    aria-label="Filter folders"
+                  />
+                </div>
+                <div id="folders"></div>
+              </div>
+              <small
+                >A new folder is created on first save. Existing archives keep their indexed
+                location.</small
+              >
+              <label for="githubFormat">Archive files</label
+              ><select id="githubFormat">
+                <option value="both">Markdown + JSON</option>
+                <option value="md">Markdown</option>
+                <option value="json">JSON</option>
+              </select>
+              <button class="quiet" id="default">Use as default destination</button>
+            </div>
+            <details id="preferences">
+              <summary>Capture preferences</summary>
+              <label for="limit">Message limit for future captures</label
+              ><input type="number" id="limit" min="0" max="100000" value="0" /><small
+                >0 uses all available messages. Settings apply to this browser profile.</small
+              >
+              <label for="scope">Account alias</label
+              ><input id="scope" maxlength="100" placeholder="Default" dir="auto" /><small
+                >Optional. Use the same non-secret alias across devices for each account.</small
+              >
+            </details>
+            <details id="annotations">
+              <summary>Notes &amp; tags</summary>
+              <label for="project">Project</label><input id="project" dir="auto" /><label for="tags"
+                >Tags separated by commas</label
+              ><input id="tags" dir="auto" /><label for="notes">Your notes</label
+              ><textarea id="notes" rows="4" dir="auto"></textarea>
+            </details>
+            <div id="export" hidden>
+              <div id="risk"></div>
+              <label
+                ><input type="checkbox" id="redact" /> Redact detected patterns in this copy</label
+              >
+              <small
+                >Heuristic checks can miss secrets. Inspect the preview. Binary attachments are not
+                included.</small
+              >
+              <div id="localActions">
+                <button id="download" class="primary wide">Download</button
+                ><button id="copy" class="quiet wide">Copy Markdown</button>
+              </div>
+              <button id="review" class="primary wide" hidden>Review GitHub commit →</button>
+            </div>
+          </div>
+          <details id="history" class="card">
+            <summary>Recent commits</summary>
+            <div id="recent"></div>
+            <button id="clear" class="quiet">Clear history</button>
+          </details>
+        </aside>
+      </div>
+    </main>
+    <dialog id="confirmation" aria-labelledby="heading">
+      <h2 id="heading">Review commit</h2>
+      <p id="details"></p>
+      <pre id="paths"></pre>
+      <label for="commit">Commit message</label><input id="commit" maxlength="512" dir="auto" />
+      <p>
+        A private commit can remain in Git history. Verify the destination, file paths and selected
+        content.
+      </p>
+      <div class="row">
+        <button id="back">Back</button
+        ><button class="primary" id="publish">Confirm &amp; save to GitHub</button>
+      </div>
+    </dialog>
+    <section id="paper"></section>
+    <script type="module" src="/src/ui/workspace.ts"></script>
+  </body>
+</html>
