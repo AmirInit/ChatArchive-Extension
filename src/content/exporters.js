@@ -28,8 +28,9 @@
     }
 
   function escapeCsvField(value) {
-    const text = String(value ?? "");
-    if (!/[",\n]/.test(text)) {
+    const raw = String(value ?? "");
+    const text = /^\s*[=+@-]/.test(raw) ? "'" + raw : raw;
+    if (!/[",\r\n]/.test(text)) {
       return text;
     }
 
@@ -736,7 +737,7 @@
 
     return {
       title,
-      source: globalScope.location.href,
+      source: globalScope.location.origin + globalScope.location.pathname,
       exportedAt: now.toISOString(),
       platform: adapter.displayName,
       tags: ["ai-chat-export", adapter.id, "conversation"],
@@ -911,6 +912,7 @@ ${renderMessageContent(message.content).split("\n").map((line) => `          ${l
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(documentTitle)}</title>
   <style>${styles}</style>

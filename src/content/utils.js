@@ -6,24 +6,13 @@
   }
 
   function queryAll(root, selectors) {
-    const uniqueNodes = new Set(
-      toArray(selectors).flatMap((selector) => Array.from(root.querySelectorAll(selector)))
-    );
-
-    return Array.from(uniqueNodes).sort((left, right) => {
-      if (left === right) {
-        return 0;
-      }
-
-      const position = left.compareDocumentPosition(right);
-      return position & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
-    });
+    return Array.from(root.querySelectorAll(toArray(selectors).join(",")));
   }
 
   function queryAllDeep(root, selectors, nodes = []) {
     const walker = (node) => {
       if (node.nodeType === Node.ELEMENT_NODE) {
-        if (matchesAnySelector(node, selectors)) {
+        if (node.matches(toArray(selectors).join(","))) {
           nodes.push(node);
         }
         if (node.shadowRoot) {
@@ -37,9 +26,11 @@
   }
 
   function firstMatch(root, selectors) {
-    return toArray(selectors)
-      .map((selector) => root.querySelector(selector))
-      .find(Boolean) || null;
+    for (const selector of toArray(selectors)) {
+      const match = root.querySelector(selector);
+      if (match) return match;
+    }
+    return null;
   }
 
   function firstMatchDeep(root, selectors) {
@@ -47,7 +38,7 @@
     const walker = (node) => {
       if (match) return;
       if (node.nodeType === Node.ELEMENT_NODE) {
-        if (matchesAnySelector(node, selectors)) {
+        if (node.matches(toArray(selectors).join(","))) {
           match = node;
           return;
         }
@@ -121,9 +112,13 @@
       }
     });
 
-    Array.from(document.querySelectorAll("script")).forEach((script, index) => {
+    let remaining = 32 * 1024 * 1024;
+    Array.from(
+      document.querySelectorAll("script[type='application/json'],script#__NEXT_DATA__")
+    ).forEach((script, index) => {
+      if (remaining <= 0) return;
       const text = script.textContent?.trim();
-      if (!text) {
+      if (!text || (remaining -= text.length) < 0) {
         return;
       }
 
@@ -141,38 +136,16 @@
     return payloads;
   }
 
-  function walkStateObjects(root, visitor, state = { seen: new WeakSet(), depth: 0 }) {
-    if (!root || typeof root !== "object") {
-      return;
-    }
-
-    if (state.seen.has(root) || state.depth > 14) {
-      return;
-    }
-
-    state.seen.add(root);
-    visitor(root);
-
-    const nextState = {
-      seen: state.seen,
-      depth: state.depth + 1
-    };
-
-    if (Array.isArray(root)) {
-      root.forEach((item) => walkStateObjects(item, visitor, nextState));
-      return;
-    }
-
-    Object.values(root).forEach((value) => walkStateObjects(value, visitor, nextState));
-  }
-
   function flattenStateText(value) {
     if (typeof value === "string") {
       return value;
     }
 
     if (Array.isArray(value)) {
-      return value.map((item) => flattenStateText(item)).filter(Boolean).join("\n\n");
+      return value
+        .map((item) => flattenStateText(item))
+        .filter(Boolean)
+        .join("\n\n");
     }
 
     if (!value || typeof value !== "object") {
@@ -202,180 +175,131 @@
     return "";
   }
 
-  function joinTextSegments(segments) {
-    return segments.reduce((output, segment) => {
-      if (!segment) {
-        return output;
-      }
-
-      if (!output) {
-        return segment;
-      }
-
-      const needsSpace =
-        /[A-Za-z0-9)]$/.test(output) &&
-        /^[A-Za-z0-9(]/.test(segment) &&
-        !output.endsWith("\n") &&
-        !segment.startsWith("\n");
-
-      return output + (needsSpace ? " " : "") + segment;
-    }, "");
-  }
-
-  function extractStructuredText(node) {
-    if (!node) {
-      return "";
-    }
-
-    if (node.nodeType === Node.TEXT_NODE) {
-      return node.textContent || "";
-    }
-
-    if (node.nodeType !== Node.ELEMENT_NODE) {
-      return "";
-    }
-
-    const tagName = node.tagName.toLowerCase();
-    if (["script", "style", "noscript"].includes(tagName)) {
-      return "";
-    }
-
-    if (tagName === "br") {
-      return "\n";
-    }
-
-    if (tagName === "a") {
-      const label = joinTextSegments(
-        Array.from(node.childNodes).map((childNode) => extractStructuredText(childNode))
-      ).trim();
-      const href = node.getAttribute("href");
-      if (!href || !label) {
-        return label;
-      }
-
-      return `[${label}](${href})`;
-    }
-
-    const childText = joinTextSegments(
-      Array.from(node.childNodes).map((childNode) => extractStructuredText(childNode))
+  function fence(text, language = "") {
+    let ticks = 3;
+    for (const match of text.matchAll(/`+/g)) ticks = Math.max(ticks, match[0].length + 1);
+    const marker = "`".repeat(ticks);
+    const label = /^[A-Za-z0-9._+#-]{1,32}$/.test(language) ? language : "";
+    return (
+      marker +
+      label +
+      "\n" +
+      text.replace(/\r\n?/g, "\n") +
+      (text.endsWith("\n") ? "" : "\n") +
+      marker
     );
-
-    if (tagName === "li") {
-      const orderedList = node.parentElement?.tagName?.toLowerCase() === "ol";
-      const itemPrefix = orderedList
-        ? `${Array.from(node.parentElement.children).indexOf(node) + 1}. `
-        : "- ";
-      return `${itemPrefix}${childText.trim()}\n`;
-    }
-
-    if (tagName === "blockquote") {
-      const quoted = childText
-        .trim()
-        .split("\n")
-        .map((line) => `> ${line}`)
-        .join("\n");
-      return `${quoted}\n\n`;
-    }
-
-    if (["p", "div", "section", "article"].includes(tagName)) {
-      return `${childText.trim()}\n\n`;
-    }
-
-    if (/^h[1-6]$/.test(tagName)) {
-      const level = Number.parseInt(tagName[1], 10);
-      return `${"#".repeat(level)} ${childText.trim()}\n\n`;
-    }
-
-    return childText;
   }
 
-  function normalizeMarkdownText(text) {
-    return text
-      .split(/(```[\s\S]*?```)/g)
-      .map((segment, index) => {
-        if (index % 2 === 1) {
-          return `\n\n${segment.trim()}\n\n`;
-        }
-
-        return segment
-          .replace(/\r\n/g, "\n")
-          .replace(/\u00a0/g, " ")
-          .replace(/[ \t]+\n/g, "\n")
-          .replace(/\n[ \t]+/g, "\n")
-          .replace(/\n{3,}/g, "\n\n")
-          .replace(/[ \t]{2,}/g, " ")
-          .replace(/[^\S\n]+([.,!?;:])/g, "$1")
-          .replace(/([a-z0-9])([A-Z][a-z])/g, "$1 $2")
-          .trim();
-      })
-      .join("")
-      .replace(/\n\n- /g, "\n- ")
-      .replace(/\n\n\d+\. /g, "\n1. ")
-      .replace(/(\n- [^\n]+)\n\n(?=- )/g, "$1\n")
-      .replace(/(\n\d+\. [^\n]+)\n\n(?=\d+\. )/g, "$1\n")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
-  }
-
-  function cloneWithoutUiNoise(element, removableSelectors) {
-    const clone = element.cloneNode(true);
-
-    queryAll(clone, removableSelectors).forEach((node) => node.remove());
-
-    queryAll(clone, [
-      "pre",
-      "code",
-      "[class*='code']",
-      ".code-block",
-      ".code-container",
-      ".code-block-body"
-    ]).forEach((node) => {
-      const content = normalizeWhitespace(node.textContent);
-      if (!content) {
-        return;
-      }
-
-      const marker = document.createTextNode(`\n\n\`\`\`\n${content}\n\`\`\`\n\n`);
-      node.replaceWith(marker);
-    });
-
-    return clone;
-  }
-
-  function getCleanText(element, adapter) {
-    if (!element) {
+  function linkTarget(href) {
+    if (!href) return "";
+    try {
+      const url = new URL(href, globalScope.location.href);
+      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return "";
+      const path = url.pathname === "/" && !href.endsWith("/") ? "" : url.pathname;
+      return url.origin + path.replace(/\(/g, "%28").replace(/\)/g, "%29");
+    } catch {
       return "";
     }
-
-    const clone = cloneWithoutUiNoise(element, adapter.removableSelectors);
-    const rawText =
-      typeof clone.innerText === "string" && clone.innerText.trim()
-        ? clone.innerText
-        : extractStructuredText(clone);
-    let text = normalizeMarkdownText(rawText);
-
-    adapter.headerCleanupPatterns.forEach((pattern) => {
-      text = text.replace(pattern, "").trim();
-    });
-
-    return text;
   }
 
-  function stableMessageKey(message) {
-    return `${message.author}::${message.content.slice(0, 160)}`;
-  }
+  // Read only. Avoid cloning live page elements, firing image requests or
+  // flattening code indentation through an innerText/whitespace round trip.
+  function getCleanText(element, adapter) {
+    if (!element) return "";
+    const remove = adapter.removableSelectors.join(",");
+    function children(node) {
+      return Array.from(node.childNodes, render).join("");
+    }
 
-  function dedupeMessages(messages) {
-    const seen = new Set();
-    return messages.filter((message) => {
-      const key = stableMessageKey(message);
-      if (seen.has(key)) {
-        return false;
+    function render(node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = node.textContent;
+        return text.includes("\n") && !text.trim() ? "" : text.replace(/\r\n?/g, "\n");
       }
+      if (node.nodeType !== Node.ELEMENT_NODE) return "";
+      const tag = node.tagName.toLowerCase();
+      if (
+        ["style", "script", "noscript", "iframe", "svg", "template"].includes(tag) ||
+        node.matches(remove)
+      )
+        return "";
+      if (tag === "br") return "\n";
+      if (tag === "pre") {
+        const code = node.querySelector("code") || node;
+        const lang =
+          code.getAttribute("data-language") ||
+          node.getAttribute("data-language") ||
+          (code.className + " " + node.className).match(/(?:lang|language)-([\w.#+-]+)/)?.[1];
+        return "\n\n" + fence(code.textContent, lang) + "\n\n";
+      }
+      if (tag === "code") {
+        const text = node.textContent;
+        const ticks = text.includes("`") ? "``" : "`";
+        return ticks + text + ticks;
+      }
+      if (tag === "img" || node.hasAttribute("data-filename")) {
+        const label =
+          node.getAttribute("data-filename") ||
+          node.getAttribute("alt") ||
+          node.getAttribute("title");
+        return "[" + (tag === "img" ? "Image" : "File") + (label ? ": " + label : "") + "]";
+      }
+      if (node.matches("[data-math], .katex, math")) {
+        const source =
+          node.getAttribute("data-math") ||
+          node.querySelector("annotation[encoding='application/x-tex']")?.textContent;
+        if (source) {
+          const marker = node.closest(".katex-display, [display='block']") ? "$$" : "$";
+          return marker + source + marker;
+        }
+      }
+      if (tag === "table") {
+        const rows = Array.from(node.rows || [], (row) =>
+          Array.from(row.cells, (cell) =>
+            children(cell).trim().replace(/\|/g, "\\|").replace(/\n+/g, " ")
+          )
+        );
+        if (!rows.length) return "";
+        rows.splice(
+          1,
+          0,
+          rows[0].map(() => "---")
+        );
+        return "\n\n" + rows.map((row) => "| " + row.join(" | ") + " |").join("\n") + "\n\n";
+      }
+      if (tag === "a") {
+        const href = linkTarget(node.getAttribute("href"));
+        const label = children(node).trim() || node.getAttribute("aria-label") || href;
+        if (!href) return label;
+        return "[" + label.replace(/\]/g, "\\]") + "](" + href + ")";
+      }
+      if (tag === "ul" || tag === "ol") {
+        const prefix = tag === "ul" ? "- " : "1. ";
+        return (
+          "\n" +
+          Array.from(
+            node.children,
+            (item) =>
+              prefix +
+              children(item)
+                .trim()
+                .replace(/\n/g, "\n" + " ".repeat(prefix.length))
+          ).join("\n") +
+          "\n"
+        );
+      }
+      const childText = children(node);
+      if (tag === "blockquote") return "\n> " + childText.trim().replace(/\n/g, "\n> ") + "\n\n";
+      if (/^h[1-6]$/.test(tag)) return "#".repeat(Number(tag[1])) + " " + childText.trim() + "\n\n";
+      if (["p", "div", "section", "article"].includes(tag)) return childText.trim() + "\n\n";
+      if (tag === "strong" || tag === "b") return "**" + childText + "**";
+      if (tag === "em" || tag === "i") return "*" + childText + "*";
+      return childText;
+    }
 
-      seen.add(key);
-      return true;
-    });
+    let text = render(element).trim();
+    for (const pattern of adapter.headerCleanupPatterns) text = text.replace(pattern, "").trim();
+    return text;
   }
 
   function inferAlternatingAuthor(index, adapter) {
@@ -386,51 +310,23 @@
     return adapter.assistantLabel;
   }
 
-  function getScrollableCandidates(root) {
-    return Array.from(root.querySelectorAll("*")).filter((element) => {
-      const style = globalScope.getComputedStyle(element);
-      return (
-        element.scrollHeight > element.clientHeight &&
-        (style.overflowY === "auto" || style.overflowY === "scroll")
-      );
-    });
-  }
-
-  function countMessagesInCandidate(candidate, adapter) {
-    return adapter.strategies.reduce((count, strategy) => {
-      return count + queryAll(candidate, strategy.messageSelectors).length;
-    }, 0);
-  }
-
-  function scoreScrollerCandidate(candidate, adapter) {
-    const messageCount = countMessagesInCandidate(candidate, adapter);
-    const preferredBonus = matchesAnySelector(candidate, adapter.preferredScrollSelectors) ? 80 : 0;
-    const mainBonus =
-      candidate.tagName === "MAIN" || candidate.getAttribute("role") === "main" ? 30 : 0;
-    const exclusionPenalty = matchesAnySelector(candidate, adapter.excludedScrollSelectors) ? 120 : 0;
-
-    return (
-      messageCount * 50 +
-      preferredBonus +
-      mainBonus +
-      Math.min(candidate.clientHeight, 1600) / 10 +
-      Math.min(candidate.scrollHeight, 20000) / 200 -
-      exclusionPenalty
-    );
-  }
-
   function getBestScroller(root, adapter) {
-    const scrollers = getScrollableCandidates(root);
-    if (scrollers.length === 0) {
-      return root.scrollingElement || root.documentElement;
+    const selector = adapter.strategies.flatMap((s) => s.messageSelectors).join(",");
+    // Check ancestors of live turns first. Avoid forcing style recalculation for
+    // every element in a 3,000-message page, including sidebars and code tokens.
+    const turns = root.querySelectorAll(selector);
+    for (const turn of [turns[0], turns[turns.length - 1]]) {
+      for (let node = turn?.parentElement; node; node = node.parentElement) {
+        if (
+          node.clientHeight > 0 &&
+          node.scrollHeight > node.clientHeight &&
+          !matchesAnySelector(node, adapter.excludedScrollSelectors) &&
+          ["auto", "scroll"].includes(globalScope.getComputedStyle(node).overflowY)
+        )
+          return node;
+      }
     }
-
-    return scrollers
-      .map((candidate) => ({
-        candidate,
-        score: scoreScrollerCandidate(candidate, adapter)
-      }))
-      .sort((left, right) => right.score - left.score)[0]?.candidate || root.scrollingElement || root.documentElement;
+    return root.scrollingElement || root.documentElement;
   }
 
   function wait(milliseconds) {
@@ -446,7 +342,7 @@
 
   app.utils = {
     collectStatePayloads,
-    dedupeMessages,
+    fence,
     flattenStateText,
     firstMatch,
     firstMatchDeep,
@@ -455,14 +351,11 @@
     inferAlternatingAuthor,
     getCookieValue,
     matchesAnySelector,
-    normalizeMarkdownText,
     normalizeWhitespace,
     queryAll,
     queryAllDeep,
     parseJsonSafely,
     slugifyTitle,
-    stableMessageKey,
-    walkStateObjects,
     wait
   };
 })(window);

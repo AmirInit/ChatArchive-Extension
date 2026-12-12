@@ -2,6 +2,6 @@
   const existing = globalScope.ChatArchive || {};
   globalScope.ChatArchive = {
     ...existing,
-    version: "1.13.0"
+    version: globalScope.chrome?.runtime?.getManifest?.().version || "2.0.0"
   };
 })(window);
