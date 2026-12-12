@@ -156,7 +156,10 @@
     try {
       const url = new URL(item.url);
       if (!/^https?:$/.test(url.protocol) || url.username || url.password) return;
-      const title = (display(item.title) || url.hostname).replace(/[\\[\]<>]/g, "");
+      const title = (display(item.title) || display(item.name) || url.hostname).replace(
+        /[\\[\]<>]/g,
+        ""
+      );
       const path = url.pathname.replaceAll("(", "%28").replaceAll(")", "%29");
       return "[" + title + "](" + url.origin + path + ")";
     } catch {
@@ -175,47 +178,100 @@
       if (sources.has(id) && sources.get(id) !== link) sources.set(id, null);
       else sources.set(id, link);
     };
-    let entries = 0;
+    // Metadata can attach an ID to a public source, a parent group, or
+    // both. Ignore opaque IDs and never resolve a conflicting short alias.
+    function index(ref, link) {
+      if (typeof ref === "string") {
+        const match = ref.match(/^turn\d{1,12}([a-z_]{1,32}\d{1,9})$/);
+        if (match) {
+          add(ref, link);
+          add(match[1], link);
+        }
+      } else if (
+        /^[a-z_]{1,32}$/.test(text(ref?.ref_type)) &&
+        Number.isSafeInteger(ref.ref_index)
+      ) {
+        const key = ref.ref_type + ref.ref_index;
+        if (Number.isSafeInteger(ref.turn_index)) add("turn" + ref.turn_index + key, link);
+        add(key, link);
+      }
+    }
+    const partialMarkers = new Set();
+    let budget = 4096;
+    function collect(item, depth, group) {
+      if (--budget < 0 || depth > 5 || !publicReference(item) || group.links.size >= 16) {
+        group.limited = true;
+        return;
+      }
+      const link = sourceLink(item);
+      if (link) {
+        group.links.add(link);
+        index(item.ref_id ?? item.source_id ?? item.id, link);
+      }
+      for (const field of ["items", "sources", "refs", "references"]) {
+        const children = item[field];
+        if (!Array.isArray(children)) continue;
+        for (const child of children) {
+          if (budget <= 0 || group.links.size >= 16) {
+            group.limited = true;
+            break;
+          }
+          if (typeof child === "object" && child) collect(child, depth + 1, group);
+          else budget--;
+        }
+      }
+    }
     for (const group of Array.isArray(metadata.search_result_groups)
       ? metadata.search_result_groups.slice(0, 512)
       : []) {
       if (!publicReference(group) || !Array.isArray(group.entries)) continue;
       for (const entry of group.entries) {
-        if (++entries > 2048) break;
-        const ref = entry?.ref_id;
-        const link = sourceLink(entry);
-        if (typeof ref === "string" && /^turn\d{1,12}[a-z_]{1,32}\d{1,9}$/.test(ref))
-          add(ref, link);
-        else if (
-          /^[a-z_]{1,32}$/.test(text(ref?.ref_type)) &&
-          Number.isSafeInteger(ref.ref_index)
-        ) {
-          const key = ref.ref_type + ref.ref_index;
-          if (Number.isSafeInteger(ref.turn_index)) add("turn" + ref.turn_index + key, link);
-          add(key, link);
-        }
+        if (budget < 2048) break;
+        collect(entry, 0, { links: new Set(), limited: false });
       }
     }
     for (const items of [metadata.content_references, metadata.citations]) {
       if (!Array.isArray(items)) continue;
       for (const ref of items.slice(0, 512)) {
         const key = text(ref?.matched_text);
-        if (!publicReference(ref) || !/^\uE200[^\uE201]{1,512}\uE201$/.test(key)) continue;
-        if (writingType(ref.type) && key.startsWith("\uE200writing")) {
+        if (!publicReference(ref) || /memcite|filecite/i.test(key)) continue;
+        if (writingType(ref.type) && /^\uE200writing[^\uE201]{1,512}\uE201$/.test(key)) {
           writingRefs.set(key, ref);
           continue;
         }
-        if (!key.startsWith("\uE200cite\uE202")) continue;
-        const choices = [ref.items, ref.sources, ref.references].find(Array.isArray) ?? [ref];
-        const labels = new Set(choices.slice(0, 16).map(sourceLink).filter(Boolean));
+        // Some providers supply IDs without glyphs for JSX-style Cite tags.
+        const group = { links: new Set(), limited: false };
+        collect(ref, 0, group);
+        const labels = group.links;
+        if (labels.size === 1 && !group.limited)
+          index(ref.ref_id ?? ref.source_id ?? ref.id, labels.values().next().value);
+        if (!/^\uE200cite\uE202[^\uE201]{1,512}\uE201$/.test(key)) continue;
         const alt = text(ref.alt).slice(0, 2048);
-        if (!labels.size && choices.length <= 16 && choices.every(publicReference)) {
+        if (!labels.size && !group.limited) {
           for (const match of alt.matchAll(/\[([^\]\n]{1,160})\]\((https?:\/\/[^\s)]+)\)/g)) {
             const label = sourceLink({ title: match[1], url: match[2] });
             if (label) labels.add(label);
           }
         }
-        if (labels.size) markers.set(key, [...labels].join(" "));
+        if (
+          !labels.size &&
+          !group.limited &&
+          !ref.url &&
+          /^(?:web|webpage|web_citation)$/.test(ref.type) &&
+          display(ref.title)
+        ) {
+          const title = ref.title.replace(/[\\[\]<>]/g, "");
+          if (title) labels.add(title + " [Citation URL unavailable]");
+          group.limited = true;
+        }
+        if (group.limited) partialMarkers.add(key);
+        if (labels.size) {
+          const label = [...labels].join(" ");
+          if (markers.has(key) && markers.get(key) !== label) {
+            markers.set(key, null);
+            partialMarkers.add(key);
+          } else markers.set(key, label);
+        }
       }
     }
     function cite(refs) {
@@ -230,7 +286,7 @@
       if (!labels.size) omissions.add("citation");
       return [...labels].join(" ") || "[Citation unavailable]";
     }
-    return { markers, cite, writingRefs };
+    return { markers, cite, writingRefs, partialMarkers };
   }
 
   const writingType = (kind) =>
@@ -437,7 +493,7 @@
       }
       writingSlots.push({ id, start, end: length, available });
     }
-    function plain(value) {
+    function plain(value, emit = write) {
       if (role !== "assistant") {
         write(value);
         return;
@@ -478,9 +534,10 @@
           continue;
         }
         if (fence || token.startsWith("`")) continue;
-        write(value.slice(consumed, match.index));
+        emit(value.slice(consumed, match.index));
         if (token.startsWith("\uE200")) {
-          const { writingRefs, markers, cite } = citations();
+          const { writingRefs, markers, cite, partialMarkers } = citations();
+          if (partialMarkers.has(token)) omissions.add("citation");
           const ref = writingRefs.get(token);
           if (ref) {
             const conflict = ref.message_id != null && ref.message_id !== message.id;
@@ -491,15 +548,15 @@
               ref.variant
             );
           } else if (token.startsWith("\uE200cite\uE202")) {
-            write(markers.get(token) || cite(token.slice(1, -1).split("\uE202").slice(1)));
+            emit(markers.get(token) || cite(token.slice(1, -1).split("\uE202").slice(1)));
           } else if (token.startsWith("\uE200memcite") || token.startsWith("\uE200filecite")) {
             omissions.add("citation");
-            write("[Citation unavailable]");
+            emit("[Citation unavailable]");
           } else if (token.startsWith("\uE200writing")) {
             writing(token.slice(1, -1).split("\uE202")[1], "");
           } else {
             omissions.add("unsupported");
-            write(token);
+            emit(token);
           }
           consumed = tokens.lastIndex;
           continue;
@@ -514,13 +571,13 @@
               /* Treat malformed references as unavailable. */
             }
           }
-          write(citations().cite(Array.isArray(refs) ? refs : []));
+          emit(citations().cite(Array.isArray(refs) ? refs : []));
           consumed = tokens.lastIndex;
           continue;
         }
         if (token.startsWith("<FileCite")) {
           omissions.add("citation");
-          write("[File citation unavailable]");
+          emit("[File citation unavailable]");
           consumed = tokens.lastIndex;
           continue;
         }
@@ -540,7 +597,7 @@
         writing(id, value.slice(start, close.end), variant);
         tokens.lastIndex = consumed = close.next;
       }
-      write(value.slice(consumed));
+      emit(value.slice(consumed));
     }
     function part(item) {
       if (typeof item === "string") {
@@ -574,7 +631,12 @@
         )
       ) {
         const type = ["deep_research", "research_report"].includes(kind) ? "document" : kind;
-        if (value) paragraph(value, type);
+        // A displayed document may point at a specific saved revision. Never
+        // select by array position or fall back to stale text if that ID fails.
+        const current = type === "summary" ? item : revisionOf(item);
+        const owned = (entry) => entry?.message_id == null || entry.message_id === message.id;
+        const body = owned(item) && owned(current) ? documentText(current) : undefined;
+        if (body) paragraph(body, type);
         else omissions.add(type);
       } else if (
         !kind ||
@@ -631,7 +693,44 @@
       write("[Message content unavailable]");
     }
     const assistant = role === "assistant";
+    // The provider may offer a static Markdown companion to a DIL reply.
+    // Preserve the original body. Only accept the companion for this exact
+    // plain-text assistant, without edits or extra content attached to it.
+    const dil = metadata.model_dil_v2;
+    let interactiveMarkdown;
+    if (
+      assistant &&
+      kind === "text" &&
+      Array.isArray(parts) &&
+      parts.length === 1 &&
+      typeof parts[0] === "string" &&
+      /<(?:box|grid|row|slider|chart|bar-chart|line-chart|table)\b|DIL\.\w+\(/i.test(parts[0]) &&
+      visible(dil)
+    ) {
+      omissions.add("interactive");
+      const fallback = text(dil.fallbackMarkdown);
+      if (
+        !rich.length &&
+        !attachments.length &&
+        !unmatchedWriting &&
+        !writingSlots.length &&
+        !edits.size &&
+        fallback.length <= 512 * 1024 &&
+        fallback.trim() &&
+        !labelOnly(fallback) &&
+        !/WritingBlock|:::writing|\uE200writing/.test(fallback)
+      ) {
+        const projection = [];
+        let size = 0;
+        plain(fallback, (chunk) => {
+          size += chunk.length;
+          if (size <= 512 * 1024) projection.push(chunk);
+        });
+        if (size && size <= 512 * 1024) interactiveMarkdown = projection.join("");
+      }
+    }
     const turn = {
+      ...(interactiveMarkdown ? { interactiveMarkdown } : {}),
       author: role === "user" ? "You" : assistant ? "ChatGPT" : "tool",
       content: chunks.join(""),
       strategy,
@@ -747,7 +846,7 @@
         if (!turn.omissions?.includes("canvas")) (turn.omissions ??= []).push("canvas");
         missingCanvas = false;
       }
-      total += turn.content.length;
+      total += turn.content.length + (turn.interactiveMarkdown?.length ?? 0);
       check(total <= maxTotal, "size");
       if (turn.omissions?.length) partial = true;
       messages.push(turn);

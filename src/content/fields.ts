@@ -80,6 +80,16 @@ export function readTurn(value: unknown): CaptureMessage {
   )
     throw Error();
   const result: CaptureMessage = { author: t.author, content: t.content };
+  if (t.interactiveMarkdown !== undefined) {
+    if (
+      result.author !== "ChatGPT" ||
+      typeof t.interactiveMarkdown !== "string" ||
+      !t.interactiveMarkdown.trim() ||
+      t.interactiveMarkdown.length > 512 * 1024
+    )
+      throw Error();
+    result.interactiveMarkdown = t.interactiveMarkdown;
+  }
   for (const key of ["id", "parentId", "model"] as const) {
     const val = identifier(t[key]);
     if (val) result[key] = val;
@@ -134,6 +144,7 @@ export function captureBudget() {
     const bytes = encoder.encode(turn.content).length;
     const cost =
       bytes +
+      (turn.interactiveMarkdown ? encoder.encode(turn.interactiveMarkdown).length : 0) +
       (turn.attachments ?? []).reduce((n, file) => n + encoder.encode(file.name).length + 256, 0) +
       (turn.rich?.length ?? 0) * 64;
     total += cost;

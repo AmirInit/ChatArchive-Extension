@@ -23,6 +23,7 @@ export interface CaptureMessage {
   metadataSource?: MetadataSource;
   author: string;
   content: string;
+  interactiveMarkdown?: string;
   id?: string;
   parentId?: string;
   model?: string;

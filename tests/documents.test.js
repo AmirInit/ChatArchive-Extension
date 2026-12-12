@@ -308,3 +308,26 @@ test("code examples and private citation metadata are never substituted as sourc
   assert.deepEqual(row.omissions, ["citation"]);
   assert.doesNotMatch(JSON.stringify(row), /private-ref|private.example|secret.example/);
 });
+
+test("visible Canvas and Artifact bodies use an explicitly current saved revision and reject conflicting owners", () => {
+  const versions = [
+    { id: "second", text: "    current\n  text  " },
+    { id: "first", text: "stale" }
+  ];
+  for (const kind of ["canvas", "artifact", "document"]) {
+    const item = { type: kind, current_revision_id: "second", revisions: versions, text: "old" };
+    const row = answer([item]);
+    assert.equal(row.content, versions[0].text);
+    assert.equal(row.rich[0].kind, kind);
+    for (const invalid of [
+      { ...item, current_revision_id: "gone" },
+      { ...item, message_id: "other" },
+      { ...item, revisions: [...versions, { ...versions[0] }] },
+      { ...item, revisions: [{ ...versions[0], is_hidden: true }] }
+    ]) {
+      const rejected = answer([invalid]);
+      assert.ok(rejected.omissions.includes(kind));
+      assert.doesNotMatch(rejected.content, /old|stale|current/);
+    }
+  }
+});
