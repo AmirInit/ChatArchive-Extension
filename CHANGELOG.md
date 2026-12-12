@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.0 · Prerelease · 2026-12-12
+
+- Diagnose signed-in retrieval, parsing, validation and fallback in a bounded sanitized report.
+- Validate Project message markers and recover supported Writing Blocks, saved revisions, citations and multiline code.
+- Record unresolved document turns independently of history coverage. Jump directly to affected turns before saving.
+- Add optional provider project information and metadata provenance to v1 archives. Exclude unrelated account data and keep the original identity.
+- Authenticated fidelity remains unverified. See [release notes](docs/releases/2.3.0.md).
+
 ## 2.2.0 · Prerelease · 2026-12-12
 
 - Request the selected ChatGPT thread, reconcile its branch with mounted turns, revisit overlapping page windows and support an offline JSON export as a recovery path.

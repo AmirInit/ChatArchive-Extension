@@ -26,6 +26,12 @@ The v1 schema accepts older documents without these fields. Update vendored sche
 - Read `messages[].blocks` in order. With any `kind` present, concatenate the text with no separator. Whitespace belongs to the blocks. Writing Blocks use `kind: "writing"`. If a sensitive string spans boundaries, whole-message cleaning wins and the message can become one plain block. Legacy plain Markdown blocks use blank lines between them. Message attachment `status` is `reference` with null path and digest. A name, media type or size is never a downloaded file.
 - Markdown starts with YAML 1.2 frontmatter using JSON-encoded values. `created_at` and `updated_at` have matching provenance fields. `exported_at` and the older `exported` key denote the export clock. Disabling the readable information section keeps the header. JSON retains structured information. Metadata carries the same fields except message bodies, plus file hashes.
 
+## Optional additions in 2.3
+
+`providerProject` records an explicit provider project name separately from the user's project annotation. Conversation and message `metadataSource` describe the reader supplying metadata when known. Date provenance remains separate. A DOM history can have API-supplied timestamp and model fields on a subset of its turns. An absent field in an earlier archive is unknown. A null value cannot establish a model or original date. See [document evidence](document-research.md).
+
+Coverage adds `missingWritingTurns` and `missingCitationTurns` for affected messages, and `unassignedWriting` for unresolved ownership. These are independent of history gaps. Two missing documents on the same turn count as one affected turn. Zero means no detected omissions in that category. It cannot certify invisible documents. Markdown uses snake_case equivalents. The copyable attempt trace is excluded from archive files. The v1 identity inputs are unchanged. Existing files need no rewrite.
+
 ## Identity and integrity
 
 Compute SHA-256 as lowercase hexadecimal over UTF-8 bytes. The account scope hashes `chatarchive-account-v1:` followed by the trimmed NFC alias or `default`. Use a random non-secret alias per provider account and keep it consistent across machines. The extension cannot infer account switches. Recognized paths yield a provider ID for ChatGPT, Claude, Gemini, Perplexity, Grok and DeepSeek. Others use a conservative snapshot key. URL slug changes can alter a provider ID.

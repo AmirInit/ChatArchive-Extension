@@ -5,7 +5,7 @@ Use Node 24, npm and Python 3 on Linux. Tests use Node's native TypeScript strip
 ```sh
 npm ci --ignore-scripts
 npm audit --audit-level=high
-npm run check:version -- v2.2.0
+npm run check:version -- v2.3.0
 npm run check:secrets
 npm run lint
 npm run typecheck
@@ -13,7 +13,7 @@ npm test
 npm run package:extension
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.tools/browsers" node_modules/.bin/playwright install --no-remove --no-shell chromium
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.tools/browsers" npm run test:e2e
-(cd artifacts && sha256sum --check chatarchive-2.2.0.zip.sha256)
+(cd artifacts && sha256sum --check chatarchive-2.3.0.zip.sha256)
 node scripts/compatibility-summary.js
 node --expose-gc scripts/benchmark-extraction.cjs 3000
 ```
@@ -33,6 +33,8 @@ The old jsdom and smoke utility tests are kept. New suites cover the provider al
 7. GitHub cannot atomically lock the tag and create a release. Inspect any race, failure or incomplete upload manually. Never move a tag, overwrite assets or bypass a failed validation. Correct the cause and use a new version for a new build. Stable promotion requires explicit review and signed-in [provider](#manual-provider-acceptance), [GitHub](github-integration.md) and [installation](installation.md) acceptance. Browser installation stays manual.
 
 ## Manual provider acceptance
+
+Start with a Project with 17 user and 17 assistant messages. Give each of eight Writing Blocks unique first and last lines, indentation and an internal code fence. Edit and save one. Run **Full conversation**. Check exact order, exact document bodies, links, each assistant model ID and timestamps against available evidence. Inspect session, detail, parsing, validation and final selection in **Capture report & recovery**. Repeat with **Read page**, then with the corresponding local JSON if available. Compare the saved revision. Missing documents must produce an explicit warning. Missing dates and models must remain unknown unless supported by evidence. Share only reviewed **Copy diagnostics**, version and aggregate outcomes.
 
 Use synthetic content in authorized sessions. For each primary provider include a short reply, code indentation, a table, Persian text, a link and a repeated prompt. Compare the transcript with the intended branch. Repeat with a long thread, a stopped generation and a selection. Confirm the first and last turns, ordering, count, source URL, status and absence of unrelated account data. Check failure on navigation, cancellation, reload, offline retry and protected branches. Record browser and extension versions and outcome only. Never commit live artifacts.
 

@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/AmirInit/ChatArchive-Extension/actions/workflows/ci.yml"><img alt="Continuous integration on main" src="https://github.com/AmirInit/ChatArchive-Extension/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="CHANGELOG.md"><img alt="Version 2.2.0 prerelease" src="https://img.shields.io/badge/2.2.0-prerelease-5146b9"></a>
+  <a href="CHANGELOG.md"><img alt="Version 2.3.0 prerelease" src="https://img.shields.io/badge/2.3.0-prerelease-5146b9"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-087965"></a>
 </p>
 
@@ -28,12 +28,12 @@ Pick up a project in another assistant, keep a record of technical decisions or 
 
 **Local by default.** The extension runs on demand in the tab you choose. It needs no ChatArchive account or backend, sends no telemetry and works without GitHub.
 
-**New in 2.2** · Check the beginning of a long ChatGPT Project, recover supported Writing Blocks and see which dates and models the provider exposed. The [release notes](docs/releases/2.2.0.md) explain the live verification gap.
+**New in 2.3** · See why a provider request was skipped, failed or gave way to a page capture. Jump to turns missing Writing Blocks, compare saved prompts with rendered editors and check the sources of dates and model names. [Release notes](docs/releases/2.3.0.md)
 
 ## Install in Vivaldi
 
-1. Download the ZIP and matching `.sha256` file from [the 2.2.0 prerelease](https://github.com/AmirInit/ChatArchive-Extension/releases/tag/v2.2.0), or [build from source](#build-and-test). Check the version and revision before installing.
-2. On Linux, run `sha256sum --check chatarchive-2.2.0.zip.sha256` beside the ZIP. Extract the verified package to an empty folder you can keep at a stable path.
+1. Download the ZIP and matching `.sha256` file from [the 2.3.0 prerelease](https://github.com/AmirInit/ChatArchive-Extension/releases/tag/v2.3.0), or [build from source](#build-and-test). Check the version and revision before installing.
+2. On Linux, run `sha256sum --check chatarchive-2.3.0.zip.sha256` beside the ZIP. Extract the verified package to an empty folder you can keep at a stable path.
 3. Open `vivaldi://extensions`, enable **Developer Mode** and select **Load unpacked**. Choose the extracted folder containing `manifest.json`. For a source build, choose `dist/`.
 4. Pin ChatArchive to the toolbar. Check **Quick Archive** in `vivaldi://extensions/shortcuts`. Some profiles leave the suggested shortcut unassigned.
 
@@ -78,10 +78,10 @@ A Context Bundle quotes the selected turns. It generates no summary and sends no
 **Full conversation** can use a read-only request to the current site with your signed-in session. ChatGPT's website interfaces are undocumented. To skip those requests, choose **Read page** or **Visible messages** in the toolbar before starting. Page scrolling can still trigger the site's own loading.
 
 1. Check that the message limit in Settings is zero. Compare **First message** and **Last message** with the actual conversation. Verify the full Writing Block, including indentation and final lines. A matching count cannot establish document fidelity.
-2. Expand the missing content and retry from **Capture report & recovery**. A new review leaves the previous result available for comparison. Missing counts remain unknown without independent evidence.
+2. Check the retrieval decisions under **Capture report & recovery**. A page-only result can omit dates, model labels and saved documents. Use the affected-turn links, wait for edits to save, then expand the missing content and retry from **Capture report & recovery**. A new review leaves the previous result available for comparison. Missing counts remain unknown without independent evidence.
 3. For ChatGPT, another route is **Open ChatGPT export** from the toolbar or review. Request an [official account export](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data) if available, extract the ZIP locally and select the conversations JSON file or part with the target thread open. The extension searches that file on your device for the matching ID. Check the export date and selected branch. Never share the account export.
 
-[History regression](docs/history-recovery.md) · [Writing Blocks](docs/rich-recovery.md) · [Structured requests](docs/structured-research.md)
+[History regression](docs/history-recovery.md) · [Writing Blocks](docs/rich-recovery.md) · [Request decisions](docs/retrieval-research.md) · [Editor surfaces](docs/writing-dom.md) · [Document payloads](docs/document-research.md)
 
 ### If no messages appear
 

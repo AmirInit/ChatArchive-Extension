@@ -1,6 +1,6 @@
 {
   "name": "chatarchive",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "private": true,
   "description": "Browser extension for exporting AI conversations with adapter-based extraction.",
   "scripts": {

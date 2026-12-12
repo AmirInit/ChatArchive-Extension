@@ -16,6 +16,12 @@ The toolbar recognizes an HTTPS origin and, on shared domains, a path prefix. De
 
 Chrome's isolated world generally cannot access a site's JavaScript globals. Embedded JSON scripts and DOM nodes are available where the page exposes them. Tests also simulate globals for compatible state shapes. No code runs in the main world. Provider requests are triggered only for the selected tab, reject redirects and time out after 12 seconds. Failed provider requests can fall back to DOM. The extension never sends its GitHub credential to a provider.
 
+## ChatGPT Project evidence for 2.3
+
+A signed-in field report on 2.2.0 confirmed 34 ordered messages, both endpoints and zero of eight expected document bodies. The old archive only identified the final reader. [Request experiments](retrieval-research.md) reproduce one way that even a successful response could be rejected. Separately, [editor experiments](writing-dom.md) reproduce the label-only failure after an authorization error. Both use synthetic conversations. No one can infer the original HTTP status from the old archive.
+
+The 2.3 candidate preserves 34 turns and eight exact document texts in both isolated browser cases. A third Chromium case verifies that unavailable editors leave warnings. Compare the selected reader with the separate history, content and metadata evidence. A mounted page can contain every message but no recoverable dates. Check [supported structured documents](document-research.md) and saved edits. The provider project display name is optional. We do not derive it from route tokens.
+
 ## Dates, models and rich content
 
 | Provider | Structured evidence when present | Rich content and limits |

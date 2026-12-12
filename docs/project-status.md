@@ -1,26 +1,24 @@
-# Handoff · 2.2.0 prerelease · 2026-12-12
+# Handoff · 2.3.0 prerelease · 2026-12-12
 
-Read [AGENTS.md](../AGENTS.md), [architecture](architecture.md), [backlog](improvement-backlog.md) and [release instructions](development.md#direct-main-and-github-prereleases). Keep upstream read-only. Work directly on main. Verify the [tag, prerelease and assets](https://github.com/AmirInit/ChatArchive-Extension/releases/tag/v2.2.0) independently. Only the public extension has a release workflow. Distribution and installation are manual.
+Read [AGENTS.md](../AGENTS.md), [architecture](architecture.md), [backlog](improvement-backlog.md) and [release instructions](development.md). Work directly on verified main. Distribution stays manual. The public v1 schemas are canonical. Keep independent consumers compatible via pinned copies.
 
-## Main issue
+## Field evidence and diagnosis
 
-The field report described roughly thirty turns with only four, then six, captured and missing editable document text. Nobody on the development side inspected the original conversation, profile, cookies, account export or network traffic. The exact live cause remains open. Work from synthetic cases and sanitized reports.
+A signed-in 2.2.0 Project export recovered all 34 messages in order, 17 per role, with the correct endpoints. Its DOM result lacked eight Writing Block bodies and provider dates and model evidence. The old archive cannot identify the original HTTP outcome. No private page or account data was inspected.
 
-- [History recovery](history-recovery.md) reproduced the six-turn tail with a 450 ms delayed prepend, a pinned endpoint and an incorrect nested scroller. The new reader recovers all thirty in those fixtures. Short local state mirroring the mounted slice cannot certify the start by itself. A DOM-only result can still be partial or unverified.
-- [Rich recovery](rich-recovery.md) reproduced a missing 4,000-line editable document. The common reader preserves tested Writing Blocks, sibling documents, code whitespace, nested lists, accessible rich surfaces and references. Unsupported kinds produce explicit omissions when detected. No attachment bytes are downloaded.
-- [Structured recovery](structured-research.md) uses narrowly scoped session reads and a selected-path parser. A temporary worker can also read one matching conversation from a selected local JSON export. Page-only mode is available in the popup before any provider request. There is no general page bridge.
-- [Archive v1](archive-format.md) adds date provenance, per-assistant model evidence, file references and separate coverage dimensions. Existing archives remain readable against the updated schemas. Keep pinned snapshots byte-identical. GitHub updates [check for degradation](github-integration.md#repeated-exports-and-the-index). Do not use any private data in development.
-- [2.1 background](extraction-research.md) covers the earlier empty-extraction defect. [Release notes](releases/2.2.0.md), [installation](installation.md) and [provider matrix](provider-support.md) describe scope.
+- [Retrieval](retrieval-research.md) reproduces a rejected successful detail response with array-valued IDs and an abbreviated endpoint. Recognize grouped IDs for validation. Require unambiguous single owner IDs and speakers for enrichment. Do not retry denied reads.
+- [Rendered editors](writing-dom.md) reproduces a separate header-only failure after a denied request. [Structured documents](document-research.md) records supported wrappers, revisions, citations and inaccessible resources. Document warnings are separate from history coverage.
+- Review the bounded decision trail and metadata sources. Do not put traces in published archives. A successful session probe cannot establish detail access. Keep the optional local file reader offline.
+- [2.2 history work](history-recovery.md), [earlier empty captures](extraction-research.md), [release notes](releases/2.3.0.md), [installation](installation.md).
 
 ## Local validation
 
-- 165 Node tests and 14 isolated Chromium scenarios passed. They cover the provider adapters, synthetic history and rich documents, cancellation, navigation, reload, delayed rendering, settings, API denial, file import, saved edits and a confirmed mocked GitHub commit. Source scan, npm audit, lint, type and version checks passed. No runtime dependency or new permission.
-- Isolated Linux Vivaldi 8.3.4191.57 with no network used the actual toolbar, a synthetic Project, six mounted messages and mocked provider responses. The exported JSON matched all thirty turns, both endpoints, a revised 4,000-line Writing Block (82,919 UTF-8 bytes), two model IDs and the supplied dates. Ad hoc verification outside CI.
-- [Performance](performance.md) includes both the lower transient heap delta and higher DOM fallback latency. The 18-file ZIP is 195,542 bytes with SHA-256 `d8f310dc40abbce9ced38408d7cbf39cadda99e4d003080f95d44aa050930671`. Rebuild and compare before publishing.
+- 204 Node tests and 17 isolated Chromium scenarios passed. The 34-turn cases cover exact structured and rendered document bodies and explicit warnings for missing editors. Other tests exercise settings, Reload, cancellations, rate limits, private repository safeguards, mocked GitHub commits and old archives. Audit, secret pattern scan, version, type and lint checks passed.
+- A separate isolated Vivaldi 8.3.4191.57 check used the toolbar offline with synthetic Project pages. Structured retrieval and a mocked 401 followed by the DOM reader each preserved all 34 turns and eight 4,000-line prompts. Only the structured fixture supplied original dates and models. This ad hoc test is outside CI.
+- [Measurements](performance.md) show higher jsdom processing time and a smaller sampled heap delta. No new runtime dependency, permission or background activity. The 18-file ZIP is 230,867 bytes with SHA-256 `94118a92e5da73d02e1b77e22979889cc9944550ae903f8de1f0334ecf117ccb`. Rebuild and compare with the release assets.
 
 ## Before stable promotion
 
-1. Run the [30-turn Project acceptance](history-recovery.md#regression-checks) with an authorized synthetic thread, including a regenerated response and a long saved edit. Repeat on the other [primary providers](development.md#manual-provider-acceptance). No authenticated compatibility claim. Request only sanitized diagnostics and counts on failure.
-2. Run the [private test checklist](github-integration.md#recovery-and-manual-acceptance) only in a separately authorized test destination. Confirm the permission prompt, write, no-op, blocked shorter update and competing branch change. No personal archive was created in testing.
-3. Verify in-place Vivaldi GUI update, rollback, shortcuts, multi-download and PDF prompts. Profile peak heap, main-thread stalls and lazy history latency before raising limits.
-4. Prioritize branch-aware comparison and optional file verification. Other branch text, separate file originals, inaccessible document edits, bulk, scheduling, resumable jobs and hosted integrations remain outside this release.
+1. Run the [34-turn acceptance](development.md#manual-provider-acceptance) in an authorized account. Review each edited document and compare with page-only and local file output. Check other primary providers separately. Request only sanitized diagnostics and counts on failure.
+2. Repeat [private destination checks](github-integration.md#recovery-and-manual-acceptance) on a separately authorized test branch. Verify in-place Vivaldi update and rollback, shortcuts and multi-download prompts.
+3. Prioritize unrecognized editor shapes and citations, ambiguous branch evidence, peak memory and slow historical windows. Image and attachment originals, external document fetches, bulk jobs and scheduling remain outside this release.

@@ -2,6 +2,21 @@
 
 Measured with synthetic data on Linux, 2026-12-12. These measurements cover different workloads. Do not extrapolate them to a signed-in session or 3,000 real open tabs.
 
+## 2.3.0 document and diagnostics comparison
+
+Three alternating fresh runs of v2.2.0 and 2.3.0 on the same host, Node 26.15.0 and dependencies. Use the commands below with the 2.3 script. Both returned 3,000 rows and 3,280,891 serialized bytes. Medians follow.
+
+| Measurement | 2.2.0 | 2.3.0 |
+| --- | ---: | ---: |
+| jsdom extraction, ms | 296 | 374 |
+| Serialization, ms | 3 | 3 |
+| Heap before extraction, bytes | 156,097,752 | 156,180,496 |
+| Heap delta before collection, bytes | 34,896,656 | 22,512,272 |
+| Heap after collection, bytes | 78,953,224 | 75,493,200 |
+| Chromium Quick Archive to summary, ms | 2,462 | 2,344 |
+
+The richer reader costs an extra 78 ms in the synthetic parser. Chromium times were 2,408 / 2,495 / 2,462 and 2,339 / 2,389 / 2,344 ms. These are local observations with scheduler and collector variation. Heap delta measures a sample, not the peak. The synthetic mounted list does not exercise unresolved-editor waits or provider latency. A pending document can add up to three 600 ms waits across a traversal. The 18-file unpacked build totals 228,863 bytes, including 108,936 bytes of on-demand content code. No new permissions or idle tasks.
+
 ## 2.2.0 history and memory investigation
 
 On Linux with Node 26.15.0, alternate three fresh processes per revision with the same dependencies. Run the **2.2** script from each worktree using `node --expose-gc /absolute/path/to/2.2/scripts/benchmark-extraction.cjs 3000`. The project is resolved from the working directory. Revisions were `3629a6f`, `v2.1.0` and the 2.2.0 candidate. Each returned 3,000 rows and 3,280,891 serialized bytes. Medians follow.

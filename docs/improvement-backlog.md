@@ -21,6 +21,8 @@ Review quarterly or when fixture failures change priorities. Costs are relative 
 - Implemented a deterministic local Context Bundle containing quoted source turns and independent human notes. Added Unicode names, account aliases, experimental Qwen and Kimi adapters, favorites, recent folders and commit links.
 - Tested concurrent preference protection. Compare stored objects independent of key order after browser tests exposed a false conflict.
 
+- Separate [retrieval outcomes](retrieval-research.md), history and missing documents. Include provider metadata sources, closed diagnostic codes and affected-turn links. Prefer exact ownership over proximity. Do not fetch arbitrary document URLs, replay private sessions, or silently accept label-only output.
+
 ## Proposed work
 
 | Priority and cost | Improvement and benefit | Risk and trade-off | Alternative or acceptance gate |

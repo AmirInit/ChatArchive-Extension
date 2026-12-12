@@ -30,6 +30,12 @@ After zero matches in automatic or page mode, `src/content/readiness.ts` watches
 
 The source tab remains active through capture with a temporary progress and cancel control. A DOM-only command skips all provider readers. The [history scanner](history-recovery.md) and [document reader](rich-recovery.md) have separate contracts. `src/content/fields.ts` bounds rows, spans, omissions and references at the transport boundary. `src/archive/coverage.ts` separates branch evidence, known omissions and provenance. Never infer lossless content from a branch count. Recheck the source when retrying after review.
 
+### Capture decisions and enrichment
+
+The [retrieval adapter](retrieval-research.md) reports bounded events through the capture port. The shared validator in `src/content/trace.ts` projects a closed vocabulary of steps, outcomes and reasons, HTTP status only for request steps, and capped counts. Validate at both ends. Keep the report separate from the archive and content digest. An available session does not guarantee access to a conversation.
+
+The history reader checks ordered visible message IDs, including groups. Group membership alone cannot attach text to a message. The DOM reader can wait once for a pending document in each of at most three windows (600 ms per window), then recheck the route and IDs. A longer page can win while a shorter provider candidate supplies metadata or supported document text on exact unique ID and speaker matches. Retain ambiguity warnings and never join by position, label or text similarity. See [saved revisions](document-research.md) and [rendered editors](writing-dom.md).
+
 ## Build boundary
 
 The shipped entry points are the two HTML files in the Vite config, the TypeScript service worker, the local JSON reader worker and the content bundle. Upstream popup JS, side panel, print and offscreen prototypes, older worker JS, original exporter helpers and experimental core formatters are outside these entries. The old formatters remain accessible to regression tests. Never load the repository root or include these files by globbing. Use the package allowlist. Retire old prototypes after manual parity checks.

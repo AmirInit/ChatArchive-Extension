@@ -1,6 +1,6 @@
 # Reporting security problems
 
-For the 2.2.0 manual installation prerelease, review [the threat model](docs/security.md) and [privacy policy](docs/privacy.md). Only use code and packages from a trusted revision.
+For the 2.3.0 manual installation prerelease, review [the threat model](docs/security.md) and [privacy policy](docs/privacy.md). Only use code and packages from a trusted revision.
 
 Use GitHub's private vulnerability reporting option on this repository when available. If unavailable, open a public issue requesting a private contact channel without disclosing vulnerability details. Do not post real transcripts, URLs, credentials, repository names, raw page dumps or identifying screenshots. Reproduce with synthetic examples. Include extension version, browser family, minimum steps, expected behavior and impact.
 
