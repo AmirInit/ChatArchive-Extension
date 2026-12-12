@@ -50,7 +50,7 @@ function checkRoute(profile: Profile, method: string, route: string) {
     )
       return;
   }
-  if (method === "POST" && (route === "/git/trees" || route === "/git/commits")) return;
+  if (method === "POST" && ["/git/blobs", "/git/trees", "/git/commits"].includes(route)) return;
   if (method === "PATCH" && route === "/git/refs/" + ref(profile.branch)) return;
   throw new Error("Unsupported GitHub operation.");
 }

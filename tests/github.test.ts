@@ -1,3 +1,4 @@
+import { compressedGitHub } from "../src/archive/compress.ts";
 import { normalize, pack } from "../src/archive/model.ts";
 import { api } from "../src/github/api.ts";
 import test from "node:test";
@@ -43,13 +44,18 @@ const changed = {
   files: { ...archive.files, "conversation.md": "# Changed" }
 };
 const digest = (content: string) => createHash("sha1").update(content).digest("hex");
-const blob = (content: string) => digest("blob " + Buffer.byteLength(content) + "\0" + content);
+const blob = (content: Buffer) =>
+  createHash("sha1")
+    .update("blob " + content.length + "\0")
+    .update(content)
+    .digest("hex");
 const branchRef = "refs/heads/" + profile.branch;
-type Change = { path: string; content: string; type: string; mode: string };
+type Change = { path: string; content: string; type: string; mode: string; sha?: string };
 type Entry = { sha: string; path: string; type: string; mode: string; size?: number };
 
 // Stateful repository double. The branch advances only on a successful PATCH. Reads
-// return individual tree levels and UTF-8 blobs, so no client index is needed between reviews.
+// return individual tree levels and blobs, so no client index is needed between reviews.
+// ZIPs in the test file map use latin1 to round-trip all byte values.
 class GitHub {
   session: Record<string, unknown> = {};
   access = "";
@@ -71,7 +77,7 @@ class GitHub {
   files = new Map<string, string>([["README.md", "hello"]]);
   candidate = new Map<string, string>();
   private trees = new Map<string, Entry[]>();
-  private blobs = new Map<string, string>();
+  private blobs = new Map<string, Buffer>();
   commit = digest("initial");
   staged = digest("new tree");
   parent = "";
@@ -111,13 +117,29 @@ class GitHub {
         if (forced) return forced;
         if (method === "GET") return Response.json(this.get(path));
         const body = JSON.parse(String(init.body));
+        if (method === "POST" && path === "/git/blobs") {
+          assert.equal(body.encoding, "base64");
+          const bytes = Buffer.from(body.content, "base64");
+          assert.equal(bytes.toString("base64"), body.content);
+          const sha = blob(bytes);
+          this.blobs.set(sha, bytes);
+          return Response.json({ sha }, { status: 201 });
+        }
         if (method === "POST" && path === "/git/trees") {
           assert.equal(body.base_tree, digest(this.commit + "/"));
           this.candidate = new Map(this.files);
           for (const change of body.tree as Change[]) {
             assert.equal(change.mode, "100644");
             assert.equal(change.type, "blob");
-            this.candidate.set(change.path, change.content);
+            if (change.path.endsWith(".zip")) {
+              assert.equal(change.content, undefined);
+              assert.ok(change.sha);
+              this.candidate.set(change.path, this.blobs.get(change.sha)!.toString("latin1"));
+            } else {
+              assert.equal(typeof change.content, "string");
+              assert.equal(change.sha, undefined);
+              this.candidate.set(change.path, change.content);
+            }
           }
           return Response.json({ sha: this.staged }, { status: 201 });
         }
@@ -166,14 +188,15 @@ class GitHub {
           root += part + "/";
           if (!children.some((item) => item.path === part)) {
             if (i === parts.length - 1) {
-              const sha = blob(content);
-              this.blobs.set(sha, content);
+              const bytes = Buffer.from(content, file.endsWith(".zip") ? "latin1" : "utf8");
+              const sha = blob(bytes);
+              this.blobs.set(sha, bytes);
               children.push({
                 type: "blob",
                 mode: this.symlinks.has(file) ? "120000" : "100644",
                 path: part,
                 sha,
-                size: Buffer.byteLength(content)
+                size: bytes.length
               });
             } else {
               children.push({
@@ -626,4 +649,208 @@ test("legacy v1 metadata counts protect a longer archive and malformed metadata 
     );
     assert.equal(gh.writes.length, 3);
   }
+});
+
+function zipConversation({
+  title = "نمونه",
+  content = "A short synthetic response.",
+  subset = false,
+  now = 1
+} = {}) {
+  const messages = [
+    { author: "You", content: "مثال" },
+    {
+      author: "Assistant",
+      content,
+      rich: [{ kind: "writing" as const, start: 0, end: content.length }]
+    }
+  ];
+  return normalize(
+    {
+      provider: "chatgpt",
+      title: "Test",
+      source: "api",
+      strategy: "chatgpt-api",
+      completeness: "branch",
+      branchVerified: true,
+      url: "https://chatgpt.com/c/synthetic",
+      messages
+    },
+    { title, selected: new Set(subset ? [0] : [0, 1]) },
+    new Date(now)
+  );
+}
+
+test("binary ZIP storage uses one verified blob and an atomic metadata and index update", async () => {
+  const gh = await setup();
+  const content = Array.from({ length: 1500 }, (_, i) => digest("Synthetic " + i)).join("\n");
+  const item = await compressedGitHub(await zipConversation({ content }), "both");
+  const expected = Buffer.from(item.zipBytes!);
+  assert.ok(expected.length > 24 * 1024);
+  const plan = await review(profile, "", item);
+  assert.equal(gh.writes.length, 0);
+  assert.equal(plan.action, "create");
+  assert.equal(plan.storage, "zip");
+  assert.equal(plan.paths.length, 3);
+  const [zip, metadata, index] = plan.paths as [string, string, string];
+  assert.ok(zip.endsWith("/conversation.zip") && metadata.endsWith("/metadata.json"));
+  assert.match(index, /^conversations\/archive-index\//);
+  item.zipBytes!.fill(0);
+  item.files["metadata.json"] = "changed";
+  const result = await plan.publish("first ZIP");
+  assert.ok(result.files.every((path, i) => decodeURIComponent(path).endsWith(plan.paths[i]!)));
+  assert.deepEqual(
+    gh.writes.map((c) => c.path),
+    ["/git/blobs", "/git/trees", "/git/commits", "/git/" + branchRef]
+  );
+  assert.equal(gh.files.size, 4);
+  assert.deepEqual(Buffer.from(gh.files.get(zip)!, "latin1"), expected);
+  const meta = JSON.parse(gh.files.get(metadata)!);
+  assert.equal(meta.storage.sha256, createHash("sha256").update(expected).digest("hex"));
+  assert.equal(meta.storage.size, expected.length);
+  assert.deepEqual(Object.keys(meta.checksums).sort(), ["conversation.json", "conversation.md"]);
+  const saved = JSON.parse(gh.files.get(index)!);
+  assert.equal(saved.hash, item.hash);
+  assert.equal(saved.blobs["conversation.zip"], blob(expected));
+  assert.equal(saved.blobs["metadata.json"], blob(Buffer.from(gh.files.get(metadata)!)));
+  const repeat = await compressedGitHub(await zipConversation({ content, now: 3000 }), "both");
+  assert.notDeepEqual(Buffer.from(repeat.zipBytes!), expected);
+  const same = await review(profile, "", repeat);
+  assert.equal(same.action, "unchanged");
+  await same.publish("repeated");
+  assert.equal(gh.writes.length, 4);
+  assert.ok(!gh.calls.some((c) => c.path === "/git/blobs/" + blob(expected)));
+  assert.ok(gh.requestsSafe);
+});
+
+test("cross-mode repeats show existing paths with no writes, and changes cannot migrate storage", async () => {
+  for (const [subset, compressed] of [
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true]
+  ]) {
+    const gh = await setup();
+    const [first, other] = compressed ? [compressedGitHub, pack] : [pack, compressedGitHub];
+    const current = await zipConversation({ subset });
+    const plan = await review(profile, "", await first(current, "both"));
+    await plan.publish("first");
+    const count = gh.writes.length;
+    const item = await other(await zipConversation({ subset, now: 2000 }), "both");
+    const again = await review(profile, "new", item);
+    assert.equal(again.action, "unchanged");
+    assert.equal(again.storage, compressed ? "zip" : "files");
+    assert.deepEqual(again.paths, plan.paths);
+    await again.publish("same");
+    const next = await other(await zipConversation({ subset, title: "Edited" }), "both");
+    if (subset) {
+      // Changed excerpts have their own immutable partial snapshot key.
+      const separate = await review(profile, "", next);
+      assert.equal(separate.action, "create");
+      assert.ok(separate.paths.every((path) => !plan.paths.includes(path)));
+    } else await assert.rejects(review(profile, "", next), /storage/);
+    assert.equal(gh.writes.length, count);
+    gh.edit(plan.paths[0]!, "manual");
+    await assert.rejects(review(profile, "", item), /manual edits/);
+  }
+});
+
+test("ZIP updates protect message quality, inner formats and indexed paths", async () => {
+  const gh = await setup();
+  const original = await zipConversation();
+  const first = await review(profile, "", await compressedGitHub(original, "md"));
+  await first.publish("md");
+  const more = await review(profile, "", await compressedGitHub(original, "both"));
+  assert.equal(more.action, "update");
+  assert.deepEqual(more.paths, first.paths);
+  await more.publish("add JSON");
+  for (const format of ["md", "json"] as const) {
+    await assert.rejects(
+      review(profile, "", await compressedGitHub(original, format)),
+      /previously saved/
+    );
+  }
+  const short = await compressedGitHub(await zipConversation({ content: "X" }), "both");
+  await assert.rejects(review(profile, "", short), /existing archive is protected/);
+  assert.equal(gh.writes.length, 8);
+  const renamed = await compressedGitHub(await zipConversation({ title: "Renamed" }), "both");
+  const update = await review(profile, "other", renamed);
+  assert.equal(update.action, "update");
+  assert.deepEqual(update.paths, first.paths);
+  await update.publish("rename");
+  const index = first.paths[2]!;
+  const record = JSON.parse(gh.files.get(index)!);
+  record.blobs["conversation.md"] = digest("foo");
+  gh.edit(index, JSON.stringify(record));
+  await assert.rejects(review(profile, "", renamed), /Invalid archive index/);
+});
+
+test("ZIP validation blocks invalid metadata, altered bytes, mixed modes and oversized files before remote review", async () => {
+  const gh = await setup();
+  const item = await compressedGitHub(await zipConversation(), "json");
+  const before = gh.calls.length;
+  const bytes = item.zipBytes!.slice();
+  bytes.fill(0);
+  await assert.rejects(review(profile, "", { ...item, zipBytes: bytes }), /integrity/);
+  await assert.rejects(
+    review(profile, "", { ...item, files: { "metadata.json": "{}" } }),
+    /ZIP metadata/
+  );
+  await assert.rejects(
+    review(profile, "", { ...item, files: { ...item.files, "conversation.md": "mixed" } }),
+    /file list/
+  );
+  await assert.rejects(
+    review(profile, "", {
+      ...item,
+      files: { ...item.files, "conversation.zip": "text" },
+      zipBytes: undefined
+    }),
+    /file list/
+  );
+  await assert.rejects(
+    review(profile, "", { ...item, zipBytes: new Uint8Array(12 * 1024 * 1024) }),
+    /12 MiB/
+  );
+  assert.equal(gh.calls.length, before);
+});
+
+test("ZIP publication verifies binary identity, visibility and branch before updating a ref", async () => {
+  const item = await compressedGitHub(await zipConversation(), "json");
+  for (const failure of ["oid", "public", "denied"]) {
+    const gh = await setup();
+    const plan = await review(profile, "", item);
+    gh.intercept = (_, path) => {
+      if (path === "/git/blobs") {
+        if (failure === "oid") return Response.json({ sha: "0".repeat(40) });
+        if (failure === "denied") return new Response(null, { status: 403 });
+        gh.repo.visibility = "public";
+      }
+    };
+    await assert.rejects(plan.publish("test"), /blob identity|private|Access denied/);
+    assert.equal(gh.writes.length, 1);
+    assert.equal(gh.files.size, 1);
+  }
+  const gh = await setup();
+  const compressed = await review(profile, "", item);
+  const files = await review(profile, "", await pack(await zipConversation(), "json"));
+  await files.publish("other storage");
+  await assert.rejects(compressed.publish("should not publish stale paths"), /since review/);
+  assert.equal(gh.writes.length, 3);
+});
+
+test("an unrelated branch retry reuses one ZIP upload and preserves the intervening change", async () => {
+  const gh = await setup();
+  const plan = await review(profile, "", await compressedGitHub(await zipConversation(), "md"));
+  let attempts = 0;
+  gh.intercept = (method) => {
+    if (method === "PATCH" && ++attempts === 1) {
+      gh.edit("notes.txt", "other");
+      return new Response(null, { status: 422 });
+    }
+  };
+  await plan.publish("retry");
+  assert.equal(gh.files.get("notes.txt"), "other");
+  assert.equal(gh.writes.filter((c) => c.path === "/git/blobs").length, 1);
+  assert.equal(attempts, 2);
 });
