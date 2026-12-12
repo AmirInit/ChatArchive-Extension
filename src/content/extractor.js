@@ -49,6 +49,12 @@
     return Math.max(0.2, Math.min(0.99, result.score / result.messages.length / 14));
   }
 
+  function eligibleChild(node, selector) {
+    const first = node.querySelector(selector);
+    if (!first || !isExcluded(first)) return first;
+    return queryAll(node, selector).find((child) => !isExcluded(child));
+  }
+
   // Query once per window in document order. Use actual nodes for identity, never
   // a truncated text prefix. Two identical successive replies can both be real.
   function* readWindow(root, adapter, strategies = adapter.strategies, limit = 100_000) {
@@ -67,17 +73,22 @@
           if (
             adapter.roles &&
             !node.hasAttribute("data-message-author-role") &&
-            (node.querySelector("[data-message-author-role]") ||
+            (eligibleChild(node, "[data-message-author-role]") ||
               (node.matches("[data-testid=chat-message]") &&
-                node.querySelector(adapter.roles.user)))
+                eligibleChild(node, adapter.roles.user)))
           )
             wrappers.delete(node);
           continue;
         }
         const generic = node.matches("article, [role=article], .conversation-container > div");
         if (
-          (explicit && generic && !node.matches("[data-testid^='conversation-turn-']")) ||
-          node.querySelector(adapter.turnSelector)
+          (explicit &&
+            generic &&
+            !node.matches("[data-testid^='conversation-turn-']") &&
+            !node.querySelector(
+              ".prose,.markdown,.message-content,[data-testid='message-content']"
+            )) ||
+          eligibleChild(node, adapter.turnSelector)
         )
           wrappers.delete(node);
       }
@@ -114,7 +125,7 @@
       const strategy = strategies[selectors.findIndex((s) => node.matches(s))];
       const roleNode = node.hasAttribute("data-message-author-role")
         ? node
-        : node.querySelector("[data-message-author-role]");
+        : eligibleChild(node, "[data-message-author-role]");
       const body = roleNode || node;
       const contentNode =
         roleNode ||
@@ -309,7 +320,23 @@
           batch = iterator.next();
         }
         const window = batch.value;
-        partial = mergeWindow(messages, window, lastPosition) || window.partial || partial;
+        // An ordinal gap can make a repeated full window look disjoint.
+        // Confirm identical rows and positions before bypassing overlap math.
+        const repeated =
+          window.partial &&
+          lastPosition === window.lastPosition &&
+          messages.length === window.messages.length &&
+          messages.every(
+            (row, i) =>
+              same(row, window.messages[i]) &&
+              row.content === window.messages[i].content &&
+              row.author === window.messages[i].author
+          );
+        if (!repeated) partial = mergeWindow(messages, window, lastPosition) || partial;
+        partial ||= window.partial;
+        const stableRows =
+          !window.partial ||
+          (repeated && messages.length >= 100 && initialNodes[0]?.isConnected && tailPresent());
         lastPosition = window.lastPosition;
         if (window.strategyId !== "none") strategyId = window.strategyId;
         expected = Math.max(expected, window.expected);
@@ -318,7 +345,7 @@
           partial = true;
           break;
         }
-        if (!scrollable || (staticList && !window.partial && expected <= messages.length)) break;
+        if (!scrollable || (staticList && stableRows && expected <= messages.length)) break;
         const previous = scroller.scrollTop;
         const bottom = scroller.scrollHeight - scroller.clientHeight;
         if (previous >= bottom - 1) {
@@ -338,7 +365,7 @@
         // If a non-virtual list was opened mid-thread, a final sample at the
         // bottom loads newer turns without traversing every mounted paragraph.
         if (
-          !window.partial &&
+          stableRows &&
           expected <= messages.length &&
           messages.length >= 100 &&
           tailPresent() &&

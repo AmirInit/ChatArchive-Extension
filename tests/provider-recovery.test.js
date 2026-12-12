@@ -307,3 +307,66 @@ test("one ordered traversal retains interleaved old and new markers across batch
     Array.from({ length: 140 }, (_, i) => ["question " + i, "answer " + i]).flat()
   );
 });
+
+test("Claude keeps generic reply articles with transcript markup beside explicit user turns", async (t) => {
+  const { document, read } = page(t, 1);
+  document.querySelector("main").innerHTML =
+    '<div data-testid="user-message">question</div><article><div class="prose">reply</div></article><article>Related stories</article>';
+  const result = await read();
+  assert.deepEqual(text(result), ["question", "reply"]);
+  assert.equal(result.messages[1].author, "Claude");
+});
+
+test("Perplexity query headings retain short Markdown answers", async (t) => {
+  const { document, read } = page(t, 3);
+  document.querySelector("main").innerHTML =
+    '<h1 class="group/query">q?</h1><div class="markdown">response</div>';
+  const result = await read();
+  assert.deepEqual(text(result), ["# q?", "response"]);
+  assert.equal(result.messages[1].author, "Perplexity");
+});
+
+test("a hidden nested role cannot suppress the visible text of a regenerated turn", async (t) => {
+  const { document, read } = page(t);
+  document.querySelector("main").innerHTML =
+    '<div data-turn="assistant"><div hidden data-message-author-role="assistant">old</div><div>current</div></div>';
+  const result = await read();
+  assert.deepEqual(text(result), ["current"]);
+  assert.equal(result.messages[0].author, "ChatGPT");
+});
+
+test("a stable long list with an ordinal gap stays partial without duplicating windows", async (t) => {
+  const { document, read } = page(t);
+  const main = document.querySelector("main");
+  main.style.overflowY = "auto";
+  main.innerHTML = Array.from(
+    { length: 120 },
+    (_, i) =>
+      '<article data-message-author-role="user" aria-posinset="' +
+      (i + (i < 60 ? 1 : 2)) +
+      '">row ' +
+      i +
+      "</article>"
+  ).join("");
+  let offset = 4000;
+  let moves = 0;
+  Object.defineProperties(main, {
+    scrollTop: {
+      get: () => offset,
+      set: (value) => {
+        moves++;
+        offset = value;
+      }
+    },
+    clientHeight: { value: 400 },
+    scrollHeight: { value: 4400 }
+  });
+  const result = await read({ mode: "dom" });
+  assert.equal(result.completeness, "partial");
+  assert.deepEqual(
+    text(result),
+    Array.from({ length: 120 }, (_, i) => "row " + i)
+  );
+  assert.ok(moves <= 6);
+  assert.equal(offset, 4000);
+});

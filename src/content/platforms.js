@@ -72,6 +72,8 @@
         "[data-author='assistant']",
         "main [data-testid='answer']",
         "main .prose",
+        "main .markdown",
+        "[role='main'] .markdown",
         "[role='main'] .prose",
         "main [data-testid='thread-answer']"
       ]
