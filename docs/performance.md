@@ -24,7 +24,7 @@ Run `node --experimental-strip-types --test tests/capture-transport.test.js`. Fo
 | 1 | 1 | 1 | 1 | 13 | 14 | 1 |
 | 3,000 | 1 | 1 | 1 | 13 | 14 | 1 |
 
-The mock includes one progress event. Real transfers vary by byte size and duration. No enumeration or broadcast API is provided to this test. The popup adds a current-window active-tab query. There are no manifest content scripts, idle timers, startup tab scans or all-tab subscriptions. The service worker listens to commands. Listeners in an injected source document can remain dormant until navigation, with capture ports and timers closed. Idle CPU, whole-browser memory, worker eviction in a long job and real high-tab-count behavior remain unmeasured.
+The mock includes one progress event. Real transfers vary by byte size and duration. No enumeration or broadcast API is provided to this test. The popup adds a current-window active-tab query. There are no manifest content scripts, idle timers, startup tab scans or all-tab subscriptions. The service worker listens to commands. Listeners in an injected source document can remain dormant until navigation, with capture ports and timers closed. A separate Playwright case stops the MV3 worker through CDP while a synthetic provider response is pending. The workspace completes the capture after the response arrives. Idle CPU, whole-browser memory and real high-tab-count behavior remain unmeasured.
 
 ## Package and network
 

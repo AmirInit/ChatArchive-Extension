@@ -108,7 +108,7 @@ async function quickArchive(
   const page = await opened;
   page.on("pageerror", (error) => errors.push(error.name));
   await expect(page).toHaveURL(new URL("/workspace.html?tab=" + id, extension.url()).href);
-  return { page, start };
+  return { page, start, source };
 }
 
 const hash = (letter: string) => letter.repeat(40);
@@ -426,6 +426,63 @@ test("production build pages a 3,000-message DOM and downloads every turn in ord
     ).toBe(true);
     expect(errors).toEqual([]);
   } finally {
+    await context.close();
+  }
+});
+
+test("a foreground review survives MV3 worker termination during a provider request", async () => {
+  const context = await isolated(dist);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  try {
+    const url = "https://claude.ai/chat/worker-test";
+    const endpoint = "https://claude.ai/api/organizations/example/chat_conversations/worker-test";
+    await context.route(/^https?:/, (route) => route.abort());
+    await context.addCookies([{ name: "lastActiveOrg", value: "example", url }]);
+    await context.route(url, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<title>Worker test</title>" })
+    );
+    await context.route(endpoint + "**", async (route) => {
+      await gate;
+      await route.fulfill({
+        json: {
+          uuid: "worker-test",
+          chat_messages: [
+            { uuid: "row1", sender: "human", text: "Synthetic prompt during worker shutdown" }
+          ]
+        }
+      });
+    });
+    const requested = context.waitForEvent("request", (req) => req.url().startsWith(endpoint));
+    const errors: string[] = [];
+    const { page, source } = await quickArchive(context, url, "Claude", errors);
+    await requested;
+    const cdp = await context.newCDPSession(source);
+    const script = (await worker(context)).url();
+    let versionId = "";
+    let stopped = false;
+    cdp.on("ServiceWorker.workerVersionUpdated", ({ versions }) => {
+      for (const version of versions)
+        if (version.scriptURL === script) {
+          if (version.runningStatus === "running") versionId = version.versionId;
+          if (version.runningStatus === "stopped") stopped = true;
+        }
+    });
+    await cdp.send("ServiceWorker.enable");
+    await expect.poll(() => versionId).not.toBe("");
+    await cdp.send("ServiceWorker.stopWorker", { versionId });
+    await expect.poll(() => stopped).toBe(true);
+    await expect(page.locator("#loading")).toBeVisible();
+    release();
+    await expect(page.locator("#messages")).toContainText(
+      "Synthetic prompt during worker shutdown"
+    );
+    await expect(page.locator("#provider")).toContainText("claude-api");
+    expect(errors).toEqual([]);
+  } finally {
+    release();
     await context.close();
   }
 });
