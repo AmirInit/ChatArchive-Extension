@@ -451,7 +451,7 @@ test("preserves paragraphs and bullets in cleaned text", () => {
 
   assert.match(text, /First paragraph\.\n\nSecond paragraph with a \[link\]\(https:\/\/example\.com\)\./);
   assert.match(text, /\n- First bullet\n- Second bullet/);
-  assert.match(text, /\n1\. First numbered item\n1\. Second numbered item/);
+  assert.match(text, /\n1\. First numbered item\n2\. Second numbered item/);
   assert.match(text, /\n> A quoted takeaway\./);
   assert.match(text, /```\nconst value = 1;\n```/);
 });
