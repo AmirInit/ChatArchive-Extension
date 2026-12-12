@@ -1,0 +1,35 @@
+# Performance and resource budget
+
+Measured with synthetic data on Linux, 2026-12-12. These measurements cover different workloads. Do not extrapolate them to a signed-in session or 3,000 real open tabs.
+
+## Single transcript
+
+Run `node --expose-gc scripts/benchmark-extraction.cjs 3000` with Node 26.15.0. It mounts 3,000 ChatGPT-style DOM turns in jsdom, each containing an index and 1,024 ASCII characters. After explicit GC it measures synchronous `pickBestExtraction`, then JSON serialization of the extracted messages. The baseline uses the same benchmark with the adapter sources at `078cd23`. The lockfile changed between runs. To repeat the baseline, export that commit into a temporary directory, copy in the current benchmark script, install the old lockfile with scripts disabled and run the same command.
+
+| Single observed run | Extract | Serialize | Heap change during extraction | Serialized bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Upstream | 1,129 ms | 4 ms | +110,586,856 B | 3,280,891 |
+| Candidate | 392 ms | 4 ms | +28,554,304 B | 3,280,891 |
+
+Node heap deltas are post-minus-pre, **not peak memory**. Runtime, GC, jsdom and background load affect results. No scrolling, I/O or transport is included. The implementation walks matched nodes in order, reads text without cloning live DOM and avoids constructing a concatenated copy of all candidate strategies.
+
+The Playwright long-conversation test uses a different, mounted DOM of 3,000 short bilingual turns. On a clean checkout with Chromium 153 the interval from Quick Archive click to Playwright observing the rendered count was **853 ms** in one run. The corresponding [CI run](https://github.com/AmirInit/ChatArchive-Extension/actions/runs/49004246192) observed 920 ms. Both include automation waits. Only 30 preview articles were mounted. The test navigated to the next page, searched for the last turn and checked all 3,000 indices and texts in the downloaded JSON. A separate unit test normalizes and packages 5,000 turns containing 1 KiB each.
+
+## Many tabs
+
+Run `node --experimental-strip-types --test tests/capture-transport.test.js`. For 3,000 small messages in 12 mocked chunks the test counted the same work in both scenarios.
+
+| Simulated tabs | Targeted lookups | Injections | Connections | Sent | Received | Disconnects |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 1 | 1 | 13 | 14 | 1 |
+| 3,000 | 1 | 1 | 1 | 13 | 14 | 1 |
+
+The mock includes one progress event. Real transfers vary by byte size and duration. No enumeration or broadcast API is provided to this test. The popup adds a current-window active-tab query. There are no manifest content scripts, idle timers, startup tab scans or all-tab subscriptions. The service worker listens to commands. Listeners in an injected source document can remain dormant until navigation, with capture ports and timers closed. Idle CPU, whole-browser memory, worker eviction in a long job and real high-tab-count behavior remain unmeasured.
+
+## Package and network
+
+The original 105,643-byte output omitted required files. The 2.0.0 unpacked build contains 16 files totaling 112,412 bytes including icons and licenses. The content script shrank from 55,143 to 41,976 bytes. The deterministic ZIP is 114,182 bytes with no compression. The original 36,470-byte ZIP was compressed and incomplete.
+
+The [documented caps](provider-support.md#large-threads-and-regression-checks) bound turns, transfer and traversal. State discovery limits script text, but provider JSON parsing, serialization, hashing and local downloads can still create several temporary copies. Preview search is debounced. DOM traversal yields on large windows. Exact Git trees are read per path and cached per snapshot. [Destination tests](../tests/github.test.ts) verify zero writes for unchanged archives, one tree, one commit and one reference update in the normal changed case. GitHub publication has a 12 MiB archive-file limit.
+
+Next measure peak memory, event-loop stalls and scroll completeness on larger loaded and virtualized pages. Consider streaming local JSONL or incremental hashing before increasing caps.

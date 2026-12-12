@@ -1,0 +1,32 @@
+# Improvement backlog and decisions
+
+Review quarterly or when fixture failures change priorities. Costs are relative engineering estimates. Small means one focused change. Medium spans several contracts and tests. Large requires a dedicated design and validation effort.
+
+## Delivered and differentiated
+
+- Replaced source-only injection paths with a verified distribution inventory, deterministic checksums and a clean-room browser smoke test. Both local and CI hashes matched.
+- Preserved repeated turns, one-character replies and code indentation. Added ancestor checks, overlapping scroll windows, cancellation, bounded ports and 30-row preview pages. Captures state their evidence and limitations.
+- Added private-only access, identity and visibility rechecks, a tracked per-identity index, manual edit checks, unchanged suppression and isolated partial snapshots. Reinstall recovery needs no central service.
+- Added a pre-serialization scan, redaction preview and local archive verifier. Scanning serialized JSON alone hid token boundaries. Tests cover this and encoded URL parameters.
+- Implemented a deterministic local Context Bundle containing quoted source turns and independent human notes. Added Unicode names, account aliases, experimental Qwen and Kimi adapters, favorites, recent folders and commit links.
+- Tested concurrent preference protection. Compare stored objects independent of key order after browser tests exposed a false conflict.
+
+## Proposed work
+
+| Priority and cost | Improvement and benefit | Risk and trade-off | Alternative or acceptance gate |
+| --- | --- | --- | --- |
+| P0 Small | Signed-in provider and private GitHub acceptance, validate real selectors, PAT scope and permission UX | Real credentials must never enter fixtures, diagnostics or CI | Synthetic content in dedicated authorized sessions and manual observation only |
+| P0 Medium | Explicit gaps, per-provider pagination and provenance evidence, improve long-thread trust | Provider APIs drift, rate limits and virtualized order are difficult | Keep conservative partial/unverified status, require gap and cancellation fixtures |
+| P1 Medium | Compare counts, titles, annotations and checksums before update, warn on shorter captures | Reading prior metadata adds latency and requires version handling | Keep local companion notes and rely on Git history until implemented |
+| P1 Medium | Key each verified branch by provider lineage and support explicit moves | Branch rebases, stale paths and collisions could orphan files | Separate snapshots and dry-run plans with manual confirmation, never delete an untracked file |
+| P1 Large | Attachment manifest, visible Canvas and artifact versions, resumable bounded fetches | Expiring URLs, private credentials, hostile files and payload growth | Start with missing-file reasons, local packages and digests before GitHub binaries |
+| P1 Medium | Streaming local JSONL and resumable chunks, reduce peak heap and stalls | Native streaming sinks vary by browser, resumable state may retain secrets | Benchmark workers and explicit temporary storage separately, keep existing caps |
+| P2 Large | Multi-chat selection with per-item retries and optional scoped incremental backups | Enumeration, consent, rate limiting, worker interruption and token lifetime | Start with explicit foreground selection, concurrency one, cancellation and synthetic recovery tests. No schedule by default |
+| P2 Medium | Search across exported files and duplicate recovery after a damaged index | Stale caches and private local copies | Disposable user-selected folder index, prefer ordinary Git search first |
+| P2 Large | Encrypted token persistence or OS keyring reduces reconnect friction | Passphrase loss, encryption migration and native host distribution | Session-only until independent threat review, never colocate key and ciphertext |
+| P3 Medium | Optional Notion projection of provider, project, date, decisions, next actions, tags, status and archive link | Schema drift and unintended disclosure to a second processor | Mock a reviewed field allowlist, no workspace connection by default |
+| P3 Large | Read-only MCP, local summaries, importers, additional Git remotes or WebDAV | Prompt injection, new permissions, misleading derived text and destination conflicts | Independent adapters with explicit roots and isolated generated summaries. Start from files and Context Bundle |
+
+## Rejected or deferred
+
+No all-site palette, always-on scripts, global tab enumeration, hidden retry queue, classic broad token scope, public publishing, forced ref updates or automatic code merges. Convenience would cost privacy and predictable resource use. A persistent local backend or desktop database would simplify search but introduce a mandatory installation. UI frameworks, browser-store deployment, automatic update checking and a new signing identity do not improve the current manual workflow. Firefox-specific work waits for Vivaldi stability. See [architecture](architecture.md) and [reference audit](reference-audit.md).

@@ -21,7 +21,7 @@ Extract the inner ZIP into an empty, stable directory reserved for the extension
 1. Open `vivaldi://extensions` or `chrome://extensions`.
 2. Enable **Developer Mode** and select **Load unpacked**.
 3. Choose that directory. Do not select the ZIP, a versioned parent or the source root.
-4. Check the extension name, version and absence of errors. Pin the toolbar action if desired. Set shortcuts in the browser's extension shortcuts page if the OS or browser reserves a suggested combination.
+4. Check the extension name, version and absence of errors. Pin the toolbar action if desired. Open the extension shortcuts page or try `vivaldi://extensions/shortcuts`. Set Quick Archive manually if unassigned. A fresh Vivaldi 8.3 profile left Quick Archive and Copy unassigned. Stop & review from the source tab used Ctrl+Shift+S.
 5. On a synthetic test conversation, open Quick Archive and check an edited Unicode title, message order, first/last turns, a code fence and partial selection. Download and inspect both primary formats. The browser may request permission for multiple downloads. Check a printed PDF separately.
 6. If desired, run the [GitHub manual acceptance procedure](github-integration.md#recovery-and-manual-acceptance) before trusting the destination with personal material.
 
