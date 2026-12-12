@@ -4,6 +4,11 @@ Review quarterly or when fixture failures change priorities. Costs are relative 
 
 ## Delivered and differentiated
 
+- Reproduced the 2.0.0 empty result across four synthetic layout families. Added nested role checks, mixed layouts, scoped Claude state, ChatGPT Project turn markers, stale branch protection and short answer recovery. See [findings](extraction-research.md).
+- Preserve foreground rendering during capture startup. Offer bounded hydration retry, explicit page-only and mounted modes, categorized failures and allowlisted diagnostics. Detect same-document navigation and stop previous captures.
+- Protect incomplete long transcripts from repeated full-window merges. Group selectors and share visibility checks within synchronous batches. Measure time and heap separately.
+- Exercise the actual Chromium Reload control in a disposable profile. Verify GitHub confirmation and diagnostics use distinct elements. Add tag validation and a separate prerelease publisher with artifact and remote digest comparisons.
+
 - Replaced source-only injection paths with a verified distribution inventory, deterministic checksums and a clean-room browser smoke test. Both local and CI hashes matched.
 - Preserved repeated turns, one-character replies and code indentation. Added ancestor checks, overlapping scroll windows, cancellation, bounded ports and 30-row preview pages. Captures state their evidence and limitations.
 - Added private-only access, identity and visibility rechecks, a tracked per-identity index, manual edit checks, unchanged suppression and isolated partial snapshots. Reinstall recovery needs no central service.
@@ -17,6 +22,8 @@ Review quarterly or when fixture failures change priorities. Costs are relative 
 | --- | --- | --- | --- |
 | P0 Small | Signed-in provider and private GitHub acceptance, validate real selectors, PAT scope and permission UX | Real credentials must never enter fixtures, diagnostics or CI | Synthetic content in dedicated authorized sessions and manual observation only |
 | P0 Medium | Explicit gaps, per-provider pagination and provenance evidence, improve long-thread trust | Provider APIs drift, rate limits and virtualized order are difficult | Keep conservative partial/unverified status, require gap and cancellation fixtures |
+| P1 Small | Offer a second extraction method on a successful but suspect preview | Replacing a review can lose local annotations or selection | Open a second review only on request, test interruption and competing captures |
+| P1 Medium | Import user-selected official provider exports offline | Formats change and archives can include many unrelated conversations | Start with one selected chat, bounded parsers and hostile ZIP fixtures. Keep capture independent |
 | P1 Medium | Compare counts, titles, annotations and checksums before update, warn on shorter captures | Reading prior metadata adds latency and requires version handling | Keep local companion notes and rely on Git history until implemented |
 | P1 Medium | Key each verified branch by provider lineage and support explicit moves | Branch rebases, stale paths and collisions could orphan files | Separate snapshots and dry-run plans with manual confirmation, never delete an untracked file |
 | P1 Large | Attachment manifest, visible Canvas and artifact versions, resumable bounded fetches | Expiring URLs, private credentials, hostile files and payload growth | Start with missing-file reasons, local packages and digests before GitHub binaries |

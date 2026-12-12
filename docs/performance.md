@@ -2,14 +2,32 @@
 
 Measured with synthetic data on Linux, 2026-12-12. These measurements cover different workloads. Do not extrapolate them to a signed-in session or 3,000 real open tabs.
 
-## Single transcript
+## 2.1.0 compared with 2.0.0
+
+Three alternating runs per revision on Linux with Node 26.15.0 and the same installed dependencies. Use `git archive 3629a6f` for 2.0.0 in a separate temporary directory, install the pinned dependencies and build both revisions. Alternate the benchmark below and `npm run test:e2e -- -g '3,000-message DOM'` in the two checkouts. Each run starts a new process. Values below are medians, with individual timings in parentheses.
+
+| Synthetic workload | 2.0.0 | 2.1.0 |
+| --- | ---: | ---: |
+| 3,000 jsdom turns, extraction | 429 ms (438, 367, 429) | 311 ms (304, 318, 311) |
+| JSON serialization | 4 ms (4, 3, 4) | 3 ms (4, 3, 3) |
+| Heap delta at end of extraction | +28,282,320 B | +39,766,840 B |
+| Serialized bytes | 3,280,891 | 3,280,891 |
+| Chromium Quick Archive to observed count | 915 ms (915, 928, 915) | 891 ms (891, 899, 855) |
+
+Selector grouping and shared ancestor checks keep a single ordered traversal across layouts. The new reader accepts more role markers and checks inactive variants. The larger transient heap delta warrants profiling. These samples do not establish peak memory or a reliable browser speedup. Test timing includes Playwright scheduling. A 3,000-turn list with an ordinal gap can otherwise produce repeated batches. An unchanged partial window now checks content, roles and anchors before taking the static-list path.
+
+An empty automatic capture adds one scoped mutation observer for up to three seconds, one wait event and at most one re-read. No second provider request is made by this retry. Activation uses targeted workspace and source lookups outside the transport test. New background work at idle is zero by design. Idle browser CPU was not measured.
+
+The 2.1.0 unpacked build contains 16 files totaling 127,130 bytes. The content bundle is 49,822 bytes and the uncompressed ZIP is 128,900 bytes. No new runtime dependency was added.
+
+## Earlier measurements for 2.0.0
 
 Run `node --expose-gc scripts/benchmark-extraction.cjs 3000` with Node 26.15.0. It mounts 3,000 ChatGPT-style DOM turns in jsdom, each containing an index and 1,024 ASCII characters. After explicit GC it measures synchronous `pickBestExtraction`, then JSON serialization of the extracted messages. The baseline uses the same benchmark with the adapter sources at `078cd23`. The lockfile changed between runs. To repeat the baseline, export that commit into a temporary directory, copy in the current benchmark script, install the old lockfile with scripts disabled and run the same command.
 
 | Single observed run | Extract | Serialize | Heap change during extraction | Serialized bytes |
 | --- | ---: | ---: | ---: | ---: |
 | Upstream | 1,129 ms | 4 ms | +110,586,856 B | 3,280,891 |
-| Candidate | 392 ms | 4 ms | +28,554,304 B | 3,280,891 |
+| 2.0.0 | 392 ms | 4 ms | +28,554,304 B | 3,280,891 |
 
 Node heap deltas are post-minus-pre, **not peak memory**. Runtime, GC, jsdom and background load affect results. No scrolling, I/O or transport is included. The implementation walks matched nodes in order, reads text without cloning live DOM and avoids constructing a concatenated copy of all candidate strategies.
 

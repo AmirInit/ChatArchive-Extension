@@ -2,6 +2,8 @@
 
 Reviewed before development on 2026-12-12. Baseline on Linux, Node 26.15.0, lockfile install with scripts disabled. All 38 node:test cases passed (4,377 ms reported), typecheck and lint passed within limited scopes. Build exited 0 in 0.79 s, delivering 105,643 bytes across eight files. The 36,470-byte ZIP contained no manifest, icons, print assets or license. In addition the popup and worker requested source scripts missing from dist. The generated ZIP was unusable as a standalone extension. No authenticated tests. npm audit initially reported 15 advisories including one critical. Update the lockfile without enabling lifecycle scripts.
 
+See the [2.1 empty-capture investigation](extraction-research.md) for the repeated source review, updated layout evidence and new regression tests.
+
 ## Foundation and regression baseline
 
 [Weiykong/ChatArchive at 078cd234e04767347c9c5984475b00d3d91d1d6c](https://github.com/Weiykong/ChatArchive/tree/078cd234e04767347c9c5984475b00d3d91d1d6c) was both the starting commit and upstream HEAD during inspection. MIT, copyright 2026 Weiyuan Kong. Retain the license, history, fixture coverage and useful adapter code. No upstream writes.

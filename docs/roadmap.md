@@ -2,9 +2,9 @@
 
 The release target is an independently maintained manual Vivaldi installation. No marketplace workflows are planned. Gate each milestone on the [handoff](project-status.md) and [engineering backlog](improvement-backlog.md).
 
-## 2.0 candidate
+## 2.1 prerelease
 
-Validate the four primary providers in authorized sessions using synthetic conversations. Exercise an actual private test branch and the optional permission prompt. Record Vivaldi install, shortcuts, update and rollback results. Fix provider drift and security issues before a reviewed GitHub release. Maintain local download as a complete fallback.
+Validate the four primary providers in authorized sessions using synthetic conversations. Exercise an actual private test branch and the optional permission prompt. Record Vivaldi install, shortcuts, update and rollback results. Fix provider drift and security issues before stable promotion. Maintain local download as a complete fallback.
 
 ## Next archival increment
 
