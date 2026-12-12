@@ -1,124 +1,39 @@
-name: Daily Compatibility
+name: Weekly upstream review
 
 on:
   schedule:
-    - cron: "0 8 * * *"
+    - cron: "31 8 * * 1"
   workflow_dispatch:
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+permissions:
+  contents: read
 
 jobs:
-  fixture-compatibility:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
+  monitor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm install
-      - name: Generate compatibility summary
-        run: node scripts/compatibility-summary.js | tee compatibility-summary.md
-      - name: Run compatibility suite
+      - name: Compare audited public revisions against upstream HEAD
+        env:
+          GIT_TERMINAL_PROMPT: "0"
         run: |
-          set -o pipefail
-          npm test 2>&1 | tee compatibility.log
-      - name: Upload compatibility artifacts
-        if: always()
-
-        uses: actions/upload-artifact@v4
-        with:
-          name: fixture-compatibility-artifacts
-          path: |
-            compatibility-summary.md
-            compatibility.log
-      - name: Append summary to workflow
-        if: always()
-
-        run: cat compatibility-summary.md >> "$GITHUB_STEP_SUMMARY"
-
-  live-smoke:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      SMOKE_CHATGPT_URL: ${{ secrets.SMOKE_CHATGPT_URL }}
-      SMOKE_CHATGPT_COOKIES: ${{ secrets.SMOKE_CHATGPT_COOKIES }}
-      SMOKE_GEMINI_URL: ${{ secrets.SMOKE_GEMINI_URL }}
-      SMOKE_GEMINI_COOKIES: ${{ secrets.SMOKE_GEMINI_COOKIES }}
-      SMOKE_PERPLEXITY_URL: ${{ secrets.SMOKE_PERPLEXITY_URL }}
-      SMOKE_PERPLEXITY_COOKIES: ${{ secrets.SMOKE_PERPLEXITY_COOKIES }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm install
-      - name: Install Playwright Chromium
-        if: env.SMOKE_CHATGPT_URL != '' || env.SMOKE_GEMINI_URL != '' || env.SMOKE_PERPLEXITY_URL != ''
-        run: npx playwright install --with-deps chromium
-      - name: Run live smoke suite
-        id: live_smoke
-        run: |
-          set +e
-          npm run test:live-smoke
-          status=$?
-          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
-          exit 0
-      - name: Upload live smoke artifacts
-        if: always()
-
-        uses: actions/upload-artifact@v4
-        with:
-          name: live-smoke-artifacts
-          path: artifacts/live-smoke
-      - name: Append live smoke summary to workflow
-        if: always()
-        run: bash .github/scripts/check-live-smoke-drift.sh
-      - name: Fail workflow when live smoke checks fail
-        if: steps.live_smoke.outputs.exit_code != '0'
-        run: exit 1
-
-  report-failure:
-    runs-on: ubuntu-latest
-    needs:
-      - fixture-compatibility
-      - live-smoke
-    if: always() && (needs.fixture-compatibility.result == 'failure' || needs.live-smoke.result == 'failure')
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - name: Open issue on failure
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const title = `Daily compatibility failure - ${new Date().toISOString().slice(0, 10)}`;
-            const failedJobs = [
-              ["fixture-compatibility", "${{ needs.fixture-compatibility.result }}"],
-              ["live-smoke", "${{ needs.live-smoke.result }}"]
-            ]
-              .filter(([, result]) => result === "failure")
-              .map(([name]) => `- ${name}`);
-            const body = [
-              "The scheduled compatibility workflow failed.",
-              "",
-              "Failed jobs:",
-              ...failedJobs,
-              "",
-              `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-              "",
-              "Please inspect the uploaded fixture and live-smoke artifacts."
-            ].join("\n");
-            await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title,
-              body,
-              labels: ["bug", "compatibility"]
-            });
+          echo '## Upstream review' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Read-only revision check. Review license and behavior before adopting changes.' >> "$GITHUB_STEP_SUMMARY"
+          check_head() {
+            local repo=$1 pinned=$2 head
+            head=$(git ls-remote --exit-code "https://github.com/$repo.git" HEAD | cut -f1)
+            [[ "$head" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            if [[ "$head" == "$pinned" ]]; then
+              echo "- $repo unchanged" >> "$GITHUB_STEP_SUMMARY"
+            elif [[ "$repo" == "GrantTotinov/AIExporter" ]]; then
+              echo "- $repo changed. Review [public UX documentation only](https://github.com/$repo/blob/$head/Readme.md) under noncommercial terms." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- [Review $repo changes](https://github.com/$repo/compare/$pinned...$head)" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+          check_head Weiykong/ChatArchive 078cd234e04767347c9c5984475b00d3d91d1d6c
+          check_head pinguarmy/ai-chat-exporter 154e5f91d308342a8bf7f7f1c13695f8863cdf4d
+          check_head nikolaylosev/ai-chat-exporter 79c72b44e6b4a871e82ec19d659895867c70885e
+          check_head egroup-labs/kept c81d59f956fad8579f9b937ea01fb7cef2b2f2a1
+          check_head GrantTotinov/AIExporter ed4c309c8ec5087fabfacf8869776613717fef3b
+          check_head simonw/llm 40248e1580da7f273ccc1b0bcf16b7802bdc29fb

@@ -1,40 +1,49 @@
-name: Release
+name: Validate manual installation package
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_call:
+  workflow_dispatch:
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+permissions:
+  contents: read
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/check-secrets.mjs
+      - run: npm ci --ignore-scripts
+      - run: npm audit --audit-level=high
+      - run: npm run lint
+      - run: npm run typecheck
       - run: npm test
-      - name: Package extension
-        run: npm run package:extension
-      - name: Upload packaged extension
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-package
-          path: dist/*.zip
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Record synthetic fixture inventory
+        run: node scripts/compatibility-summary.js >> "$GITHUB_STEP_SUMMARY"
+      - name: Check repeatable builds
         run: |
-          asset=$(find dist -maxdepth 1 -name '*.zip' | head -n 1)
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "$asset" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" "$asset" --generate-notes --title "$GITHUB_REF_NAME"
-          fi
+          npm run package:extension
+          cp artifacts/*.zip.sha256 "$RUNNER_TEMP/first.sha256"
+          npm run package:extension
+          cd artifacts
+          sha256sum --check "$RUNNER_TEMP/first.sha256"
+          sha256sum --check *.zip.sha256
+      - run: node_modules/.bin/playwright install --with-deps chromium
+      - name: Exercise unpacked build in a temporary Chromium profile
+        run: xvfb-run -a npm run test:e2e
+      - name: Upload validated candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chatarchive-${{ github.sha }}
+          path: |
+            artifacts/chatarchive-*.zip
+            artifacts/chatarchive-*.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
