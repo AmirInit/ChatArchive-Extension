@@ -16,7 +16,7 @@ body:
     id: debug
     attributes:
       label: Debug report
-      description: Paste the copied debug report from the extension popup.
+      description: Use Copy diagnostics in the workspace. Review it first. Never include conversation text, credentials, screenshots, repository paths or URLs.
       render: json
     validations:
       required: true

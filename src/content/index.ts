@@ -8,7 +8,6 @@ import "./namespace.js";
 import "./utils.js";
 import "./platforms.js";
 import "./extractor.js";
-import "./exporters.js";
 import "./runner.js";
 
 // Export empty to satisfy ES module requirements

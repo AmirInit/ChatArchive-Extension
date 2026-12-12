@@ -20,7 +20,7 @@ export async function sha256(value: string) {
 const routes: Record<string, RegExp> = {
   chatgpt: /\/(?:c|share)\/([\w-]+)\/?$/,
   claude: /^\/(?:chat|share)\/([\w-]+)\/?$/,
-  gemini: /^\/(?:u\/\d+\/)?(?:app|share)\/([\w-]+)\/?$/,
+  gemini: /^\/(?:u\/\d+\/)?(?:app(?:\/c)?|share)\/([\w-]+)\/?$/,
   perplexity: /^\/search\/([^/]+)\/?$/,
   deepseek: /^\/a\/chat\/s\/([\w-]+)\/?$/,
   grok: /\/c\/([\w-]+)\/?$/

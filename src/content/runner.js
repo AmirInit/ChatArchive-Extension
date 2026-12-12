@@ -35,16 +35,13 @@ import { cleanLinks } from "../archive/safety.ts";
       .extractConversation(document, current, { transcriptOnly: true })
       .then(async (result) => {
         if (!result.messages.length || location.href !== start) throw Error();
-        const payload = app.exporters.buildExportPayload("md", result.adapter, result.messages, {
-          includeMetadata: true,
-          title: result.title,
-          source: result.source,
-          strategyId: result.strategyId,
-          partial: result.partial
-        });
-        await navigator.clipboard.writeText(
-          `Capture: ${result.completeness}\n\n${cleanLinks(payload.content)}`
-        );
+        const text = [
+          "# " + (result.title || result.adapter.displayName),
+          "Capture: " + result.completeness,
+          "Source: " + url(),
+          ...result.messages.map((m) => "## " + m.author + "\n\n" + m.content)
+        ].join("\n\n");
+        await navigator.clipboard.writeText(cleanLinks(text));
         respond({ ok: true });
       })
       .catch(() => respond({ ok: false, error: "Copy failed. Use the export workspace." }))

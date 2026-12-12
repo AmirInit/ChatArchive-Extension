@@ -7,7 +7,7 @@ import {
   type Conversation
 } from "../archive/model.ts";
 import { download } from "../archive/local.ts";
-import { redact, scan, cleanLinks } from "../archive/safety.ts";
+import { redact, scan, cleanLinks, hasSensitive } from "../archive/safety.ts";
 import { inferRole } from "../core/conversation.ts";
 import { openWorkspace, theme } from "./launch.ts";
 import { readSettings, saveSettings } from "./settings.ts";
@@ -83,7 +83,7 @@ async function init() {
       project: field("project").value,
       redact: field("redact").checked
     });
-    if (field("destination").value === "github" && scan(JSON.stringify(result)).length) {
+    if (field("destination").value === "github" && hasSensitive(result)) {
       throw Error(
         "Sensitive patterns remain. Enable redaction, narrow the selection or save locally."
       );
@@ -163,6 +163,7 @@ async function init() {
       data.title,
       ...["title", "tags", "project", "notes"].map((key) => field(key).value)
     ].some((s) => scan(s).length);
+    el("risk").dataset.flagged = String(Boolean(affected.length || metadata));
     el("risk").textContent =
       affected.length || metadata
         ? `Potential secrets${metadata ? " in metadata" : ""}${

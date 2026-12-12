@@ -43,6 +43,7 @@ export function repositories(settings: Settings, prepare: () => Promise<Conversa
     )
       throw Error("Connect and approve the repository and root first.");
     const branch = field("branch").value.trim();
+    if (scan(path() + " " + branch).length) throw Error("Remove credentials from the destination.");
     ref(branch);
     directory(p.root, path());
     return { owner: p.owner, repo: p.repo, branch, root: p.root };
@@ -157,8 +158,6 @@ export function repositories(settings: Settings, prepare: () => Promise<Conversa
     });
   on("default", async () => {
     const target = profile();
-    if (scan(path() + " " + target.branch).length)
-      throw Error("Check the path and branch for credentials.");
     const p = saved()!;
     p.folder = path();
     p.branch = target.branch;
@@ -230,8 +229,6 @@ export function repositories(settings: Settings, prepare: () => Promise<Conversa
       const folder = path();
       const p = saved()!;
       const data = await prepare();
-      if (scan(folder + " " + target.branch).length)
-        throw Error("Remove credentials from the destination.");
       const archive = await pack(data, field("githubFormat").value as Format);
       const plan = await review(target, folder, archive);
       const same = plan.action === "unchanged";

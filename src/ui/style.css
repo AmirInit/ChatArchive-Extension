@@ -412,3 +412,7 @@ dialog pre {
     background: white;
   }
 }
+
+#risk[data-flagged="false"] {
+  color: var(--teal);
+}
