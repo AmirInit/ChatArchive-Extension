@@ -25,8 +25,12 @@
       ? value
       : undefined;
 
-  function check(condition) {
-    if (!condition) throw Error("Incomplete or unsupported ChatGPT conversation.");
+  function check(condition, code = "shape") {
+    if (!condition) {
+      const error = Error("Incomplete or unsupported ChatGPT conversation.");
+      error.code = code;
+      throw error;
+    }
   }
 
   // Never rely on node insertion order, creation dates or a presumed newest answer.
@@ -38,8 +42,14 @@
       chat.page_info?.has_previous_page ||
       chat.page_info?.has_next_page
     );
-    if (!chat.mapping) {
-      check(Array.isArray(chat.messages) && chat.messages.length <= maxRows && scoped);
+    if (
+      !chat.mapping ||
+      (Array.isArray(chat.messages) &&
+        typeof chat.mapping === "object" &&
+        !Object.keys(chat.mapping).length)
+    ) {
+      check(Array.isArray(chat.messages) && scoped);
+      check(chat.messages.length <= maxRows, "size");
       const rows = [];
       let linked = true;
       let consistent = true;
@@ -77,12 +87,13 @@
     check(typeof chat.mapping === "object" && !Array.isArray(chat.mapping));
     const nodes = chat.mapping;
     const keys = Object.keys(nodes);
-    check(keys.length <= maxRows);
+    check(keys.length <= maxRows, "size");
     if (!leaf) {
       // Some old Next.js payloads are flat dictionaries without parent links.
       // Keep that local fallback unverified. A branched mapping needs an explicit leaf.
       check(
-        !scoped && keys.every((k) => nodes[k] && !nodes[k].parent && !nodes[k].children?.length)
+        !scoped && keys.every((k) => nodes[k] && !nodes[k].parent && !nodes[k].children?.length),
+        "ancestry"
       );
       return {
         rows: Object.values(nodes),
@@ -102,9 +113,9 @@
     const seen = new Set();
     let current = leaf;
     while (current !== null) {
-      check(identifier(current) && !seen.has(current) && Object.hasOwn(nodes, current));
+      check(identifier(current) && !seen.has(current) && Object.hasOwn(nodes, current), "ancestry");
       const node = nodes[current];
-      check(node && (!node.id || node.id === current));
+      check(node && (!node.id || node.id === current), "ancestry");
       seen.add(current);
       rows.push(node);
       current = node.parent;
@@ -120,36 +131,187 @@
     };
   }
 
-  // Citations are opaque private-use markers. Never substitute arbitrary text or
-  // follow a link from provider metadata. Strip all query and fragment fields.
-  function references(items) {
-    const links = new Map();
-    if (!Array.isArray(items)) return links;
-    for (const ref of items.slice(0, 512)) {
-      const key = text(ref?.matched_text);
-      if (!/^\uE200[^\uE201]{1,512}\uE201$/.test(key)) continue;
-      const sources = [];
-      for (const item of Array.isArray(ref.items) ? ref.items.slice(0, 16) : []) {
-        try {
-          const url = new URL(item.url);
-          if (
-            !/^https?:$/.test(url.protocol) ||
-            url.username ||
-            url.password ||
-            url.href.length > 2048
-          )
-            continue;
-          const name = (display(item.title) || url.hostname).replace(/[[\]]/g, "");
-          sources.push("[" + name + "](" + url.origin + url.pathname.replace(/\)/g, "%29") + ")");
-        } catch {
-          /* A reference can lack a usable web target. */
+  function visible(value) {
+    return (
+      value &&
+      !value.is_hidden &&
+      !value.is_visually_hidden_from_conversation &&
+      !hidden.has(value.content_type || value.type)
+    );
+  }
+
+  function publicReference(item) {
+    return (
+      visible(item) &&
+      !item.invalid &&
+      !/hidden|memory|connector|private/i.test(text(item.type)) &&
+      !item.connector &&
+      !item.plugin &&
+      !/my_files|connector/i.test(text(item.source))
+    );
+  }
+  // Never transfer credentials, signed queries or fragments from citation metadata.
+  function sourceLink(item) {
+    if (!publicReference(item) || typeof item.url !== "string" || item.url.length > 2048) return;
+    try {
+      const url = new URL(item.url);
+      if (!/^https?:$/.test(url.protocol) || url.username || url.password) return;
+      const title = (display(item.title) || url.hostname).replace(/[\\[\]<>]/g, "");
+      const path = url.pathname.replaceAll("(", "%28").replaceAll(")", "%29");
+      return "[" + title + "](" + url.origin + path + ")";
+    } catch {
+      return;
+    }
+  }
+
+  // Each lookup table is local to the current answer. Citation offsets may
+  // refer to the displayed, already substituted text. Match whole tokens only.
+  function references(metadata, omissions) {
+    const markers = new Map(),
+      sources = new Map(),
+      writingRefs = new Map();
+    const add = (id, link) => {
+      if (!id || !link) return;
+      if (sources.has(id) && sources.get(id) !== link) sources.set(id, null);
+      else sources.set(id, link);
+    };
+    let entries = 0;
+    for (const group of Array.isArray(metadata.search_result_groups)
+      ? metadata.search_result_groups.slice(0, 512)
+      : []) {
+      if (!publicReference(group) || !Array.isArray(group.entries)) continue;
+      for (const entry of group.entries) {
+        if (++entries > 2048) break;
+        const ref = entry?.ref_id;
+        const link = sourceLink(entry);
+        if (typeof ref === "string" && /^turn\d{1,12}[a-z_]{1,32}\d{1,9}$/.test(ref))
+          add(ref, link);
+        else if (
+          /^[a-z_]{1,32}$/.test(text(ref?.ref_type)) &&
+          Number.isSafeInteger(ref.ref_index)
+        ) {
+          const key = ref.ref_type + ref.ref_index;
+          if (Number.isSafeInteger(ref.turn_index)) add("turn" + ref.turn_index + key, link);
+          add(key, link);
         }
       }
-      const alt = text(ref.alt).slice(0, 2048);
-      const label = sources.join(" ") || (/[:/?#]/.test(alt) ? "" : alt);
-      if (label) links.set(key, label);
     }
-    return links;
+    for (const items of [metadata.content_references, metadata.citations]) {
+      if (!Array.isArray(items)) continue;
+      for (const ref of items.slice(0, 512)) {
+        const key = text(ref?.matched_text);
+        if (!publicReference(ref) || !/^\uE200[^\uE201]{1,512}\uE201$/.test(key)) continue;
+        if (writingType(ref.type) && key.startsWith("\uE200writing")) {
+          writingRefs.set(key, ref);
+          continue;
+        }
+        if (!key.startsWith("\uE200cite\uE202")) continue;
+        const choices = [ref.items, ref.sources, ref.references].find(Array.isArray) ?? [ref];
+        const labels = new Set(choices.slice(0, 16).map(sourceLink).filter(Boolean));
+        const alt = text(ref.alt).slice(0, 2048);
+        if (!labels.size && choices.length <= 16 && choices.every(publicReference)) {
+          for (const match of alt.matchAll(/\[([^\]\n]{1,160})\]\((https?:\/\/[^\s)]+)\)/g)) {
+            const label = sourceLink({ title: match[1], url: match[2] });
+            if (label) labels.add(label);
+          }
+        }
+        if (labels.size) markers.set(key, [...labels].join(" "));
+      }
+    }
+    function cite(refs) {
+      const labels = new Set();
+      for (const ref of refs) {
+        const suffix =
+          typeof ref === "string" && ref.match(/^turn\d{1,12}([a-z_]{1,32}\d{1,9})$/)?.[1];
+        const label = suffix && (sources.has(ref) ? sources.get(ref) : sources.get(suffix));
+        if (label) labels.add(label);
+        else omissions.add("citation");
+      }
+      if (!labels.size) omissions.add("citation");
+      return [...labels].join(" ") || "[Citation unavailable]";
+    }
+    return { markers, cite, writingRefs };
+  }
+
+  const writingType = (kind) =>
+    [
+      "writing_block",
+      "writing_block_reference",
+      "writing",
+      "WritingBlock",
+      "writing_block_ref"
+    ].includes(kind);
+  const blockId = (value) =>
+    typeof value === "string" && /^[\w-]{1,160}$/.test(value)
+      ? value
+      : Number.isSafeInteger(value) && value >= 0
+        ? String(value)
+        : undefined;
+  const labelOnly = (value) => /^\s*Writing\s*$/i.test(value);
+
+  // Only accept direct, visible text. Do not stringify document objects,
+  // infer version order, or interpret editor operations from the provider.
+  function documentText(item) {
+    if (typeof item === "string") return item;
+    if (!visible(item)) return;
+    for (const value of [item.content, item.text, item.markdown, item.body]) {
+      if (typeof value === "string") return value;
+      if (visible(value) && typeof value.text === "string") return value.text;
+    }
+    if (!Array.isArray(item.parts)) return;
+    check(item.parts.length <= maxRows, "size");
+    const fragments = [];
+    for (const part of item.parts) {
+      if (typeof part === "string") fragments.push(part);
+      else if (
+        visible(part) &&
+        ["text", "markdown"].includes(part.type || part.content_type) &&
+        typeof part.text === "string"
+      )
+        fragments.push(part.text);
+      else return;
+    }
+    return fragments.join("\n");
+  }
+  function revisionOf(item) {
+    if (!visible(item)) return;
+    const id = blockId(item.current_revision_id);
+    if (!id) return item.current_revision ?? item;
+    const versions = item.revisions;
+    if (Array.isArray(versions)) {
+      check(versions.length <= 1024, "size");
+      const matches = versions.filter((v) => blockId(v?.id) === id);
+      return matches.length === 1 ? matches[0] : undefined;
+    }
+    const selected = versions && Object.hasOwn(versions, id) ? versions[id] : undefined;
+    return selected?.id != null && blockId(selected.id) !== id ? undefined : selected;
+  }
+
+  function fenceState(open, line) {
+    const ticks = line.trimStart().match(/^(`+|~+)/)?.[0];
+    if (!open) return ticks;
+    if (ticks?.[0] === open[0] && ticks.length >= open.length && !line.trim().slice(ticks.length))
+      return;
+    return open;
+  }
+  // A directive or XML closing tag inside a fenced code sample belongs to
+  // the prompt. Only remove the newline introducing the actual closing fence.
+  function blockEnd(value, start, directive) {
+    const re = /^ {0,3}(?:`{3,}|~{3,})[^\r\n<]*|^:::[ \t]*$|<\/WritingBlock>/gm;
+    const rest = value.slice(start);
+    let fence;
+    for (let match; (match = re.exec(rest));) {
+      if (match[0].startsWith("<") || match[0].startsWith(":")) {
+        if (!fence && directive === match[0].startsWith(":")) {
+          let end = start + match.index;
+          if (directive && end > start && value[end - 1] === "\n") {
+            end--;
+            if (value[end - 1] === "\r") end--;
+          }
+          return { end, next: start + re.lastIndex };
+        }
+      } else fence = fenceState(fence, match[0]);
+    }
   }
 
   function render(message, role, strategy, parent) {
@@ -158,18 +320,25 @@
     const omissions = new Set();
     const rich = [];
     const attachments = [];
-    const edits = new Map();
-    const citations = references(metadata.content_references);
+    let unmatchedWriting = false;
+    function unresolvedWriting() {
+      unmatchedWriting = true;
+      omissions.add("writing");
+    }
+    const edits = new Map(),
+      writingSlots = [];
+    let cachedReferences;
+    const citations = () => (cachedReferences ??= references(metadata, omissions));
     const chunks = [];
     let length = 0;
     function write(value, kind) {
       if (!value) return;
       const start = length;
       length += value.length;
-      check(length <= maxMessage);
+      check(length <= maxMessage, "size");
       chunks.push(value);
       if (kind) {
-        check(rich.length < 1024);
+        check(rich.length < 1024, "size");
         rich.push({ kind, start, end: length });
       }
     }
@@ -210,70 +379,166 @@
         );
         return;
       }
-      check(attachments.length < 512);
+      check(attachments.length < 512, "size");
       const attachment = { name };
       if (/^[\w.+-]{1,64}\/[\w.+-]{1,96}$/.test(type)) attachment.mimeType = type;
-      if (Number.isSafeInteger(ref.size) && ref.size >= 0) attachment.size = ref.size;
+      const size = ref.size ?? ref.size_bytes;
+      if (Number.isSafeInteger(size) && size >= 0) attachment.size = size;
       attachments.push(attachment);
       paragraph(
         "[" + (image ? "Image" : "File") + ": " + name + "]" + (caption ? " " + caption : "")
       );
     }
-    const blocks = metadata.writing_blocks || message.writing_blocks;
+    const blocks = metadata.writing_blocks ?? message.writing_blocks ?? payload?.writing_blocks;
     if (blocks && typeof blocks === "object") {
-      for (const [key, entry] of Object.entries(blocks)) {
-        check(edits.size < 1024);
-        if (!entry || entry.is_hidden || entry.is_visually_hidden_from_conversation) continue;
-        edits.set(text(entry.id) || key, entry);
+      let count = 0;
+      for (const key in blocks) {
+        if (!Object.hasOwn(blocks, key)) continue;
+        check(++count <= 1024, "size");
+        const entry = blocks[key];
+        if (!visible(entry)) continue;
+        const id = blockId(
+          entry.id ?? entry.writing_block_id ?? (Array.isArray(blocks) ? undefined : key)
+        );
+        const owner = entry.message_id;
+        if (!id || (owner != null && owner !== message.id) || edits.has(id)) {
+          unresolvedWriting();
+          if (id) edits.set(id, null);
+        } else edits.set(id, entry);
       }
     }
-    function writing(id, inner, variant) {
+    function writing(rawId, inner, variant, label = false) {
+      check(writingSlots.length < 1024, "size");
+      const id = blockId(rawId);
       const edit = edits.get(id);
       edits.delete(id);
-      const current =
-        typeof edit === "string" ? edit : typeof edit?.content === "string" ? edit.content : inner;
-      if (!current.trim()) {
+      const revision = revisionOf(edit);
+      const saved =
+        revision?.message_id != null && revision.message_id !== message.id
+          ? undefined
+          : documentText(revision);
+      const current = saved ?? inner;
+      const start = length;
+      const available = !!current?.trim() && !labelOnly(current);
+      if (!available) {
         omissions.add("writing");
-        write("[Writing block unavailable]");
-        return;
+        write(label ? inner : "[Writing block unavailable]");
+      } else {
+        const mode = text(edit?.variant || variant);
+        const language = text(edit?.language || mode);
+        if ((edit?.current_revision_id != null || edit?.edited) && saved == null)
+          unresolvedWriting();
+        write(
+          mode.startsWith("code/") || mode === "code" || (!!edit?.language && !mode)
+            ? code(current, language)
+            : current,
+          "writing"
+        );
       }
-      const language = text(edit?.language || edit?.variant || variant);
-      write(
-        language.startsWith("code/") || language === "code" ? code(current, language) : current,
-        "writing"
-      );
+      writingSlots.push({ id, start, end: length, available });
     }
     function plain(value) {
-      // Only process a bounded marker token. A malformed opener must not cause
-      // repeated scans to the end of a multi-megabyte prompt.
+      if (role !== "assistant") {
+        write(value);
+        return;
+      }
+      if (labelOnly(value) && edits.size <= 1) {
+        const id = edits.keys().next().value;
+        writing(id, value, undefined, true);
+        return;
+      }
+      // A single placeholder in plain prose with a single saved body gives
+      // us an insertion point. Multiple unordered entries are ambiguous.
+      if (
+        edits.size === 1 &&
+        !value.includes("```") &&
+        !value.includes("~~~") &&
+        !/WritingBlock|:::writing|\uE200/.test(value)
+      ) {
+        const labels = /^[ \t]*Writing[ \t]*$/gim;
+        const label = labels.exec(value);
+        if (label && !labels.exec(value)) {
+          write(value.slice(0, label.index));
+          writing(edits.keys().next().value, label[0], undefined, true);
+          write(value.slice(label.index + label[0].length));
+          return;
+        }
+      }
+      // Never substitute metadata inside Markdown code samples. Upper bounds
+      // keep unmatched or malicious display tokens from forcing repeated scans.
       const tokens =
-        /<WritingBlock\b[^>]{0,2048}>|^:::writing\b[^\r\n]{0,2048}|\uE200[^\uE201]{1,512}\uE201/gm;
-      let consumed = 0;
+        /^ {0,3}(?:`{3,}|~{3,})[^\r\n]*|<WritingBlock\b[^>]{0,2048}>|^:::writing\b[^\r\n]{0,2048}|\uE200[^\uE201]{1,512}\uE201|<(?:Cite|FileCite)\b[^>]{0,2048}\/>|`{1,2}[^`\r\n]{1,2048}`{1,2}/gm;
+      let consumed = 0,
+        fence;
       let match;
       while ((match = tokens.exec(value))) {
         const token = match[0];
+        if (/^ {0,3}(?:`{3,}|~{3,})/.test(token)) {
+          fence = fenceState(fence, token);
+          continue;
+        }
+        if (fence || token.startsWith("`")) continue;
+        write(value.slice(consumed, match.index));
         if (token.startsWith("\uE200")) {
-          write(value.slice(consumed, match.index));
-          const label = citations.get(token);
-          if (!label) omissions.add("unsupported");
-          write(label || token);
+          const { writingRefs, markers, cite } = citations();
+          const ref = writingRefs.get(token);
+          if (ref) {
+            const conflict = ref.message_id != null && ref.message_id !== message.id;
+            if (conflict) unresolvedWriting();
+            writing(
+              ref.writing_block_id ?? ref.id,
+              conflict ? undefined : documentText(ref),
+              ref.variant
+            );
+          } else if (token.startsWith("\uE200cite\uE202")) {
+            write(markers.get(token) || cite(token.slice(1, -1).split("\uE202").slice(1)));
+          } else if (token.startsWith("\uE200memcite") || token.startsWith("\uE200filecite")) {
+            omissions.add("citation");
+            write("[Citation unavailable]");
+          } else if (token.startsWith("\uE200writing")) {
+            writing(token.slice(1, -1).split("\uE202")[1], "");
+          } else {
+            omissions.add("unsupported");
+            write(token);
+          }
+          consumed = tokens.lastIndex;
+          continue;
+        }
+        if (token.startsWith("<Cite")) {
+          let refs;
+          const array = token.match(/\brefs\s*=\s*\{\s*(\[[^\]]*\])\s*\}/)?.[1];
+          if (array) {
+            try {
+              refs = JSON.parse(array);
+            } catch {
+              /* Treat malformed references as unavailable. */
+            }
+          }
+          write(citations().cite(Array.isArray(refs) ? refs : []));
+          consumed = tokens.lastIndex;
+          continue;
+        }
+        if (token.startsWith("<FileCite")) {
+          omissions.add("citation");
+          write("[File citation unavailable]");
           consumed = tokens.lastIndex;
           continue;
         }
         const id = token.match(/\bid["']?\s*[:=]\s*["']?([\w-]{1,160})/)?.[1];
         const variant = token.match(/\bvariant["']?\s*[:=]\s*["']?([\w/-]{1,48})/)?.[1];
         const directive = token.startsWith(":::");
-        const close = directive ? "\n:::" : "</WritingBlock>";
-        const selfClosing = token.endsWith("/>");
-        const end = selfClosing ? tokens.lastIndex : value.indexOf(close, tokens.lastIndex);
-        if (end === -1) {
-          omissions.add("writing");
+        const start =
+          tokens.lastIndex + (directive ? (value[tokens.lastIndex] === "\r" ? 2 : 1) : 0);
+        const close = token.endsWith("/>")
+          ? { end: start, next: start }
+          : blockEnd(value, start, directive);
+        if (!close) {
+          unresolvedWriting();
+          consumed = match.index;
           break;
         }
-        write(value.slice(consumed, match.index));
-        const start = tokens.lastIndex + (directive ? 1 : 0);
-        writing(id, value.slice(start, end), variant);
-        tokens.lastIndex = consumed = end + (selfClosing ? 0 : close.length);
+        writing(id, value.slice(start, close.end), variant);
+        tokens.lastIndex = consumed = close.next;
       }
       write(value.slice(consumed));
     }
@@ -289,15 +554,15 @@
         return;
       }
       const kind = item.content_type || item.type;
-      if (hidden.has(kind) || item.is_hidden || item.is_visually_hidden_from_conversation) return;
-      const value = text(item.text ?? item.content ?? item.body);
-      if (kind === "writing_block" || kind === "writing" || kind === "WritingBlock") {
-        const parts = Array.isArray(item.parts) ? item.parts : [];
-        if (!value && parts.some((line) => typeof line !== "string")) omissions.add("writing");
+      if (!visible(item)) return;
+      const value = documentText(item);
+      if (writingType(kind)) {
         if (length) write("\n\n");
+        const ownerMismatch = item.message_id != null && item.message_id !== message.id;
+        if (ownerMismatch) unresolvedWriting();
         writing(
-          item.id || item.writing_block_id,
-          value || parts.map(text).join("\n"),
+          item.writing_block_id ?? item.block_id ?? item.id,
+          ownerMismatch ? undefined : value,
           item.variant
         );
       } else if (kind === "code" && value) paragraph(code(value, item.language), "code");
@@ -314,6 +579,7 @@
       } else if (
         !kind ||
         kind === "text" ||
+        kind === "markdown" ||
         kind === "multimodal_text" ||
         kind === "execution_output"
       ) {
@@ -324,17 +590,27 @@
       }
     }
     const parts = payload?.parts || message.parts;
-    if (["writing_block", "writing", "WritingBlock"].includes(payload?.content_type)) {
+    const kind = payload?.content_type || payload?.type;
+    if (
+      writingType(kind) ||
+      ["code", "document", "artifact", "canvas", "research_report", "deep_research"].includes(kind)
+    ) {
       part(payload);
     } else if (Array.isArray(parts)) {
-      check(parts.length <= maxRows);
+      check(parts.length <= maxRows, "size");
       for (const item of parts) part(item);
     } else if (payload) part(payload);
-    for (const id of edits.keys()) {
-      if (length) write("\n\n");
-      writing(id, "");
+    // Never append an unrelated revision alongside already resolved blocks.
+    if ((writingSlots.length || unmatchedWriting) && edits.size) unresolvedWriting();
+    else
+      for (const id of edits.keys()) {
+        if (length) write("\n\n");
+        writing(id, "");
+      }
+    if (Array.isArray(metadata.attachments)) {
+      check(metadata.attachments.length <= 512, "size");
+      for (const item of metadata.attachments) if (visible(item)) file(item);
     }
-    if (Array.isArray(metadata.attachments)) for (const item of metadata.attachments) file(item);
     // Generated-file links are not portable. Keep a file reference without
     // opening the link or recording an expiring provider download address.
     if (role === "assistant" && chunks.some((chunk) => chunk.includes("](sandbox:/mnt/data/"))) {
@@ -355,23 +631,32 @@
       write("[Message content unavailable]");
     }
     const assistant = role === "assistant";
-    return {
+    const turn = {
       author: role === "user" ? "You" : assistant ? "ChatGPT" : "tool",
       content: chunks.join(""),
       strategy,
       id: identifier(message.id),
       parentId: identifier(parent),
-      timestamp: app.timestamp(message.create_time ?? message.created_at),
+      timestamp: app.timestamp(
+        message.create_time ?? message.created_at ?? message.createdAt ?? message.createTime
+      ),
       ...(assistant
         ? {
-            model: identifier(metadata.model_slug || message.model_slug || message.model),
-            modelName: display(metadata.model_name || message.model_name)
+            model: identifier(
+              metadata.model_slug || message.model_slug || message.model?.id || message.model
+            ),
+            modelName: display(metadata.model_name || message.model_name || message.model?.name)
           }
         : {}),
       ...(rich.length ? { rich } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(omissions.size ? { omissions: Array.from(omissions) } : {})
     };
+    // These local offsets allow the adapter to reconcile one mounted document
+    // with an exact owner. Internal document IDs must never enter an archive.
+    if (unmatchedWriting) Object.defineProperty(turn, "unmatchedWriting", { value: true });
+    if (writingSlots.length) Object.defineProperty(turn, "writingSlots", { value: writingSlots });
+    return turn;
   }
 
   app.parseChatGPT = function parseChatGPT(
@@ -389,7 +674,7 @@
     const ids = [chat.conversation_id, chat.conversationId, chat.id].filter(
       (value) => value != null
     );
-    check((ids.length || allowAnonymous) && ids.every((id) => id === chatId));
+    check((ids.length || allowAnonymous) && ids.every((id) => id === chatId), "identity");
     const { rows, ...coverage } = selected(chat, ids.length > 0);
     const messages = [];
     const seen = new Set();
@@ -410,6 +695,8 @@
       if (
         !["user", "assistant", "tool"].includes(role) ||
         hidden.has(type) ||
+        message.content?.is_hidden ||
+        message.content?.is_visually_hidden_from_conversation ||
         ["analysis", "commentary"].includes(message.channel)
       )
         continue;
@@ -453,7 +740,7 @@
       );
       turn.id ??= identifier(id);
       if (turn.id) {
-        check(!seen.has(turn.id));
+        check(!seen.has(turn.id), "duplicate");
         seen.add(turn.id);
       }
       if (missingCanvas) {
@@ -461,7 +748,7 @@
         missingCanvas = false;
       }
       total += turn.content.length;
-      check(total <= maxTotal);
+      check(total <= maxTotal, "size");
       if (turn.omissions?.length) partial = true;
       messages.push(turn);
     }
@@ -469,8 +756,19 @@
       strategyId: strategy,
       title: text(chat.title).trim().slice(0, 500),
       messages,
-      createdAt: app.timestamp(chat.create_time ?? chat.created_at),
-      modifiedAt: app.timestamp(chat.update_time ?? chat.updated_at),
+      projectName: display(
+        chat.project_name ||
+          chat.project?.name ||
+          (/^g-p-[a-f0-9]{32}$/i.test(chat.gizmo_id) &&
+            chat.gizmo?.id === chat.gizmo_id &&
+            chat.gizmo?.display?.name)
+      ),
+      createdAt: app.timestamp(
+        chat.create_time ?? chat.created_at ?? chat.createdAt ?? chat.createTime
+      ),
+      modifiedAt: app.timestamp(
+        chat.update_time ?? chat.updated_at ?? chat.updatedAt ?? chat.updateTime
+      ),
       language: /^[a-z]{2,3}(?:-[a-z\d]{2,8}){0,3}$/i.test(text(chat.language))
         ? chat.language
         : undefined,
