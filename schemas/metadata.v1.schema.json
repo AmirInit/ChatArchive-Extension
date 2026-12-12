@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:chatarchive:metadata:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "provider",
+    "conversationId",
+    "accountScope",
+    "identity",
+    "originalTitle",
+    "title",
+    "sourceUrl",
+    "extraction",
+    "messageCount",
+    "annotations",
+    "contentHash",
+    "exportedAt",
+    "checksums"
+  ],
+  "properties": {
+    "schema": {
+      "const": "chatarchive.archive/v1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "provider": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$"
+    },
+    "conversationId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "accountScope": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "identity": {
+      "enum": [
+        "provider",
+        "snapshot"
+      ]
+    },
+    "originalTitle": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sourceUrl": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://[^?#]+$"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "modifiedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "extraction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "strategy",
+        "completeness",
+        "subset",
+        "redacted"
+      ],
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "strategy": {
+          "type": "string"
+        },
+        "completeness": {
+          "enum": [
+            "complete",
+            "branch",
+            "unverified",
+            "partial"
+          ]
+        },
+        "subset": {
+          "type": "boolean"
+        },
+        "redacted": {
+          "type": "boolean"
+        }
+      }
+    },
+    "messageCount": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "annotations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project",
+        "tags",
+        "notes"
+      ],
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "contentHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "exportedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "checksums": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "conversation.md": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "conversation.json": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "minProperties": 1
+    }
+  }
+}
