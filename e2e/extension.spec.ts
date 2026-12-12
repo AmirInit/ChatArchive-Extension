@@ -1,4 +1,11 @@
-import { chromium, expect, test, type BrowserContext, type Route } from "@playwright/test";
+import {
+  chromium,
+  expect,
+  test,
+  type BrowserContext,
+  type Page,
+  type Route
+} from "@playwright/test";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -75,17 +82,19 @@ async function quickArchive(
   context: BrowserContext,
   url: string,
   provider: string,
-  errors: string[]
+  errors: string[],
+  existing?: Page,
+  control?: Page
 ) {
-  const extension = await worker(context);
+  const extension = control ?? (await worker(context));
   const popup = await context.newPage();
-  const source = await context.newPage();
-  await source.goto(url);
-  const activeTab = () =>
-    extension.evaluate(
-      async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0]
-    );
-  expect((await activeTab())?.url).toBeUndefined();
+  const source = existing ?? (await context.newPage());
+  if (existing) await source.bringToFront();
+  else await source.goto(url);
+  const query = async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+  const activeTab = async () =>
+    "goto" in extension ? extension.evaluate(query) : extension.evaluate(query);
+  if (!existing) expect((await activeTab())?.url).toBeUndefined();
   const cdp = await context.browser()!.newBrowserCDPSession();
   const tabs = await cdp.send("Target.getTargets", { filter: [{ type: "tab" }] });
   const target = tabs.targetInfos.find((tab) => tab.url === url)!;
@@ -251,6 +260,10 @@ test("synthetic capture, selection, local download and confirmed GitHub commit",
     await page.locator("#redact").check();
     await expect(messages).toContainText("[REDACTED]");
     await page.locator("#review").click();
+    await expect(page.locator("#confirmation #details")).toContainText(
+      repo + " · main · 3 messages"
+    );
+    await expect(page.locator("#reportDetails")).not.toContainText(repo);
     await expect(page.locator("#paths")).toContainText("conversation.md");
     await expect(page.locator("#paths")).toContainText("conversation.json");
     await expect(page.locator("#publish")).toBeEnabled();
@@ -483,6 +496,229 @@ test("a foreground review survives MV3 worker termination during a provider requ
     expect(errors).toEqual([]);
   } finally {
     release();
+    await context.close();
+  }
+});
+
+test("new layout fallbacks preserve four turns per provider, including a ChatGPT Project", async () => {
+  const context = await isolated(dist);
+  try {
+    await context.route(/^https?:/, (route) => route.abort());
+    const errors: string[] = [];
+    for (const [name, url, fixture] of [
+      ["ChatGPT", "https://chatgpt.com/g/g-p-work/c/example", "chatgpt-project"],
+      ["Claude", "https://claude.ai/chat/example", "claude-response"],
+      ["Gemini", "https://gemini.google.com/u/2/app/example", "gemini-history"],
+      ["Perplexity", "https://www.perplexity.ai/search/example", "perplexity-group"]
+    ] as const) {
+      const body = readFileSync("tests/fixtures/" + fixture + "-layout.html", "utf8");
+      await context.route(url, (r) => r.fulfill({ contentType: "text/html; charset=utf-8", body }));
+      const { page } = await quickArchive(context, url, name, errors);
+      await expect(page.locator("#summary")).toHaveText("4 of 4 selected");
+      await expect(page.locator("#quality")).toContainText("Unverified");
+      await expect(page.locator("#provider")).toContainText("dom");
+      if (name === "ChatGPT") {
+        await expect(page.locator("#messages")).toContainText("چرا؟");
+        await expect(page.locator("#messages")).not.toContainText("Unsent draft");
+      }
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+async function emptySource(context: BrowserContext, url = sourceUrl) {
+  await context.route(/^https?:/, (route) => route.abort());
+  await context.route(url, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<title>Private fixture</title><main>Private fixture</main>"
+    })
+  );
+  const errors: string[] = [];
+  return { ...(await quickArchive(context, url, "ChatGPT", errors)), errors };
+}
+const mount = () => {
+  const turn = document.createElement("article");
+  turn.dataset.messageAuthorRole = "user";
+  turn.textContent = "Delayed prompt";
+  document.querySelector("main")!.replaceChildren(turn);
+};
+
+test("capture waits for foreground hydration before activating the workspace", async () => {
+  const context = await isolated(dist);
+  try {
+    const { source, page, errors } = await emptySource(context);
+    await expect(page.locator("#status")).toContainText("Waiting for conversation");
+    const sourceId = Number(new URL(page.url()).searchParams.get("tab"));
+    expect(await page.evaluate(async (id) => (await chrome.tabs.get(id)).active, sourceId)).toBe(
+      true
+    );
+    await source.evaluate(() =>
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) document.querySelector("main")!.replaceChildren();
+      })
+    );
+    await source.evaluate(() =>
+      document.querySelector("main")!.replaceChildren(document.createElement("article"))
+    );
+    await source.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 2200)));
+    expect(await page.evaluate(async (id) => (await chrome.tabs.get(id)).active, sourceId)).toBe(
+      true
+    );
+    await source.evaluate(mount);
+    await expect(page.locator("#messages")).toContainText("Delayed prompt");
+    await expect
+      .poll(() => page.evaluate(async () => (await chrome.tabs.getCurrent())?.active))
+      .toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("empty recovery is sanitized, returns to source and retries in partial mode", async () => {
+  const context = await isolated(dist);
+  try {
+    const { source, page, errors } = await emptySource(
+      context,
+      "https://chatgpt.com/g/g-p-private/c/hidden-id?token=private"
+    );
+    await expect(page.locator("#recovery")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("#layout")).toBeHidden();
+    const report = await page.locator("#reportDetails").textContent();
+    expect(report).not.toMatch(/hidden-id|private|token|https:|fixture/i);
+    expect(JSON.parse(report!)).toMatchObject({
+      provider: "chatgpt",
+      route: "project",
+      mode: "auto",
+      outcome: "empty",
+      count: 0,
+      waited: true,
+      matched: 0
+    });
+    await page.locator("#copyFailure").click();
+    await expect(page.locator("#status")).toContainText(/Copied diagnostics|Clipboard unavailable/);
+    await page.locator("#source").click();
+    await expect
+      .poll(() => page.evaluate(async () => (await chrome.tabs.getCurrent())?.active))
+      .toBe(false);
+    await source.evaluate(mount);
+    await page.bringToFront();
+    await page.locator("#visible").click();
+    await expect(page.locator("#quality")).toContainText("Partial capture");
+    await expect(page.locator("#summary")).toHaveText("1 of 1 selected");
+    await expect(page.locator("#recovery")).toBeHidden();
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("SPA changes interrupt the previous capture, direct page retry reads only the new thread", async () => {
+  const context = await isolated(dist);
+  try {
+    const { page, source, errors } = await emptySource(context);
+    await expect(page.locator("#status")).toContainText("Waiting for conversation");
+    await source.evaluate(() => history.pushState(null, "", "/c/fresh"));
+    await source.evaluate(mount);
+    await expect(page.locator("#failure")).toContainText("conversation changed");
+    await page.locator("#retryDom").click();
+    await expect(page.locator("#messages")).toContainText("Delayed prompt");
+    await expect(page.locator("#provider")).toContainText("dom");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("unsupported route avoids capture, then cancellation and normal retry work in place", async () => {
+  const context = await isolated(dist);
+  try {
+    const { page, source, errors } = await emptySource(
+      context,
+      "https://chatgpt.com/settings/profile"
+    );
+    await expect(page.locator("#failure")).toContainText("settings");
+    await expect(page.locator("#alternatives")).toBeHidden();
+    await source.evaluate(() => history.pushState(null, "", "/c/ready"));
+    await page.locator("#retry").click();
+    await expect(page.locator("#status")).toContainText("Waiting for conversation");
+    await page.locator("#cancel").click();
+    await expect(page.locator("#failure")).toContainText("cancelled");
+    await source.evaluate(mount);
+    await page.locator("#retry").click();
+    await expect(page.locator("#messages")).toContainText("Delayed prompt");
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("reloading the unpacked extension can reacquire an already open background conversation", async () => {
+  // Exercise the real Developer Mode reload button in a disposable Chromium profile.
+  // The runtime API and command-line-only installations can behave differently.
+  const context = await chromium.launchPersistentContext("", {
+    headless: true,
+    channel: "chromium",
+    executablePath: process.env.CA_CHROMIUM,
+    ignoreDefaultArgs: ["--disable-extensions"],
+    args: ["--host-resolver-rules=MAP * ~NOTFOUND", "--enable-unsafe-extension-debugging"]
+  });
+  try {
+    await context.route(/^https?:/, (route) => route.abort());
+    const manager = await context.newPage();
+    await manager.goto("chrome://extensions/");
+    const toggle = manager.locator("extensions-toolbar #devMode");
+    if (!(await toggle.evaluate((n) => n.hasAttribute("checked"))))
+      await toggle.click({ timeout: 3000 });
+    const cdp = await context.browser()!.newBrowserCDPSession();
+    await cdp.send("Extensions.loadUnpacked", { path: dist });
+    await cdp.detach();
+    await context.route(sourceUrl, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: readFileSync("tests/fixtures/chatgpt.html", "utf8")
+      })
+    );
+    const errors: string[] = [];
+    const { page, source } = await quickArchive(context, sourceUrl, "ChatGPT", errors);
+    await expect(page.locator("#summary")).toHaveText("3 of 3 selected");
+    const extension = await worker(context);
+    await extension.evaluate(() => chrome.storage.session.set({ reloadMarker: true }));
+    const unloaded = page.waitForEvent("close", { timeout: 8000 });
+    await manager.bringToFront();
+    await manager
+      .locator("extensions-item")
+      .filter({ hasText: "ChatArchive" })
+      .locator("#dev-reload-button")
+      .click({ timeout: 4000 });
+    await unloaded;
+    const control = await context.newPage();
+    const settings = new URL("/workspace.html?settings=1", extension.url()).href;
+    await expect
+      .poll(
+        async () => {
+          try {
+            await control.goto(settings);
+            return await control.evaluate(
+              async () =>
+                chrome.runtime.getURL("") && (await chrome.storage.session.get("reloadMarker"))
+            );
+          } catch {
+            return "pending";
+          }
+        },
+        { timeout: 10000 }
+      )
+      .toEqual({});
+    await source.evaluate(mount);
+    const again = await quickArchive(context, sourceUrl, "ChatGPT", errors, source, control);
+    await expect(again.page.locator("#summary")).toHaveText("1 of 1 selected");
+    await expect(again.page.locator("#messages")).toContainText("Delayed prompt");
+    expect(errors).toEqual([]);
+  } finally {
     await context.close();
   }
 });

@@ -1,3 +1,4 @@
+import { waitForTurns } from "./readiness.ts";
 import { cleanLinks } from "../archive/safety.ts";
 
 (function registerRunner(globalScope) {
@@ -64,11 +65,34 @@ import { cleanLinks } from "../archive/safety.ts";
     let bytes = 0;
     let closed = false;
     const encoder = new TextEncoder();
-    const timeout = setTimeout(() => fail(), 180_000);
+    const timeout = setTimeout(() => fail("timeout"), 180_000);
+    const attempts = [];
+    let waited = false;
+    const streaming = () =>
+      Boolean(
+        document.querySelector(
+          "[data-is-streaming=true],[data-testid='stop-button'],[data-testid='stop-generating'],main [aria-busy=true]"
+        )
+      );
+    const evidence = () => ({
+      attempts,
+      ready: document.readyState,
+      hidden: document.hidden,
+      streaming: streaming(),
+      waited
+    });
+    const changed = () => {
+      if (location.href !== start) fail("changed");
+    };
+    // Detect SPA history transitions even when the previous view stays mounted.
+    globalScope.navigation?.addEventListener("currententrychange", changed);
+    globalScope.addEventListener("popstate", changed);
 
     function cleanup() {
       closed = true;
       clearTimeout(timeout);
+      globalScope.navigation?.removeEventListener("currententrychange", changed);
+      globalScope.removeEventListener("popstate", changed);
       control.stopRequested = true;
       control.controller.abort();
       if (current === control) current = null;
@@ -77,10 +101,10 @@ import { cleanLinks } from "../archive/safety.ts";
       port.onDisconnect.removeListener(cleanup);
     }
 
-    function fail(code = "interrupted") {
+    function fail(code = "interrupted", matched) {
       if (closed) return;
       try {
-        port.postMessage({ type: "error", code });
+        port.postMessage({ type: "error", code, evidence: { ...evidence(), matched } });
       } finally {
         cleanup();
       }
@@ -89,7 +113,7 @@ import { cleanLinks } from "../archive/safety.ts";
     // One acknowledgement per batch bounds pending cross-context copies.
     function sendNext() {
       if (closed) return;
-      if (location.href !== start) return fail();
+      if (location.href !== start) return fail("changed");
       if (offset >= result.messages.length) {
         port.postMessage({
           type: "done",
@@ -99,7 +123,8 @@ import { cleanLinks } from "../archive/safety.ts";
           source: result.source,
           strategy: result.strategyId,
           completeness: result.completeness,
-          count: offset
+          count: offset,
+          evidence: evidence()
         });
         cleanup();
         return;
@@ -117,10 +142,12 @@ import { cleanLinks } from "../archive/safety.ts";
     async function receive(event) {
       try {
         if (event?.type === "next" && result && offset === event.start) return sendNext();
+        if (current) return fail("busy");
+        if (event?.url !== url()) return fail("changed");
+        const mode = event.mode ?? "auto";
         if (
-          current ||
           event?.type !== "start" ||
-          event.url !== url() ||
+          !["auto", "dom", "visible"].includes(mode) ||
           !Number.isInteger(event.limit) ||
           event.limit < 0 ||
           event.limit > 100_000
@@ -128,22 +155,53 @@ import { cleanLinks } from "../archive/safety.ts";
           return fail();
         current = control;
         let last = -Infinity;
-        result = await app.extractor.extractConversation(document, control, {
-          transcriptOnly: true,
-          messageLimit: event.limit,
-          onProgress: ({ messageCount }) => {
-            if (!closed && performance.now() - last >= 250) {
-              last = performance.now();
-              port.postMessage({ type: "progress", count: messageCount });
+        const adapter = app.platforms.findAdapter(location.hostname);
+        if (!adapter) return fail("route");
+        const selectors = adapter.strategies.flatMap((s) => s.messageSelectors).join(",");
+        const run = (skipApi) =>
+          app.extractor.extractConversation(document, control, {
+            transcriptOnly: true,
+            mode,
+            skipApi,
+            onAttempt: (step) => {
+              if (attempts.length < 8) attempts.push(step);
+            },
+            messageLimit: event.limit,
+            onProgress: ({ messageCount }) => {
+              if (!closed && performance.now() - last >= 250) {
+                last = performance.now();
+                port.postMessage({ type: "progress", count: messageCount });
+              }
             }
-          }
-        });
+          });
+        result = await run(false);
         if (closed) return;
-        if (!result.messages.length) return fail("empty");
+        if (!result.messages.length && mode !== "visible" && !control.stopRequested) {
+          waited = true;
+          port.postMessage({ type: "waiting", evidence: evidence() });
+          const ready = await waitForTurns(document, selectors, control.controller.signal);
+          if (closed) return;
+          if (location.href !== start) return fail("changed");
+          if (ready) result = await run(true);
+        }
+        if (closed) return;
+        if (!result.messages.length) {
+          const matched = document.querySelectorAll(selectors).length;
+          if (control.stopRequested) return fail("cancelled", matched);
+          return fail(
+            streaming() || document.readyState === "loading"
+              ? "loading"
+              : matched
+                ? "filtered"
+                : "empty",
+            matched
+          );
+        }
+        if (mode === "visible") result.completeness = "partial";
         if (result.messages.length > 100_000) return fail("size");
         sendNext();
       } catch {
-        fail();
+        fail(location.href !== start ? "changed" : "interrupted");
       }
     }
     port.onMessage.addListener(receive);

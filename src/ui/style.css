@@ -416,3 +416,42 @@ dialog pre {
 #risk[data-flagged="false"] {
   color: var(--teal);
 }
+#recovery,
+#reportPanel,
+#loading {
+  max-width: 650px;
+  margin-inline: auto;
+}
+#recovery {
+  padding: clamp(18px, 4vw, 36px);
+}
+#recovery h1 {
+  font-size: clamp(21px, 4vw, 26px);
+  margin: 10px 0;
+}
+#recovery h2 {
+  font-size: 16px;
+  margin: 0;
+}
+#recovery p {
+  font-size: 15px;
+  margin-bottom: 18px;
+}
+#alternatives {
+  padding: 22px 0;
+  margin: 24px 0 16px;
+  border-block: 1px solid var(--line);
+}
+#recovery .row,
+#loading {
+  flex-wrap: wrap;
+}
+#recovery .spread {
+  margin-top: 16px;
+}
+#reportDetails {
+  font: 13px/1.6 monospace;
+  padding: 14px;
+  background: var(--surface);
+  margin-top: 12px;
+}

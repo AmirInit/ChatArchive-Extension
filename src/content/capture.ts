@@ -1,3 +1,11 @@
+import {
+  CaptureFault,
+  classify,
+  evidence,
+  messages as errors,
+  type Failure,
+  type Report
+} from "./diagnostics.ts";
 import { detectPlatform } from "../core/platforms.ts";
 
 export interface CaptureMessage {
@@ -47,9 +55,11 @@ export async function capture(
   tabId: number,
   onProgress: (count: number) => void,
   signal: AbortSignal,
-  limit = 0
+  limit = 0,
+  report: Report = { mode: "auto" },
+  onStage?: (stage: "detected" | "waiting") => void
 ): Promise<Capture> {
-  const interrupted = "Capture interrupted. Keep the source tab open and retry.";
+  const interrupted = new CaptureFault("interrupted");
   if (
     !Number.isInteger(tabId) ||
     tabId < 0 ||
@@ -62,11 +72,15 @@ export async function capture(
   signal.throwIfAborted();
   const tab = await chrome.tabs.get(tabId).catch(() => undefined);
   const provider = detectPlatform(tab?.url);
-  if (!provider || !tab?.url)
-    throw Error("Open a supported HTTPS conversation and use the extension there.");
+  if (!provider || !tab?.url) throw new CaptureFault("unavailable");
   const providerId = provider.id;
   const source = new URL(tab.url);
   const url = source.origin + source.pathname;
+  report.provider = providerId;
+  report.route = classify(providerId, source.pathname);
+  onStage?.("detected");
+  if (report.route === "unsupported") throw new CaptureFault("route");
+
   signal.throwIfAborted();
   const results = await chrome.scripting
     .executeScript({
@@ -75,24 +89,21 @@ export async function capture(
       world: "ISOLATED"
     })
     .catch(() => {
-      throw Error(interrupted);
+      throw interrupted;
     });
   signal.throwIfAborted();
   const documentId = results[0]?.documentId;
-  if (!documentId) throw Error(interrupted);
+  if (!documentId) throw interrupted;
   const port = chrome.tabs.connect(tabId, { documentId, name: "archive-capture-v2" });
   return new Promise<Capture>((resolve, reject) => {
     const messages: CaptureMessage[] = [];
     let total = 0;
     const encoder = new TextEncoder();
-    const timeout = setTimeout(
-      () => finish(Error("Capture timed out. Retry with a message limit.")),
-      180_000
-    );
+    const timeout = setTimeout(() => finish(new CaptureFault("timeout")), 180_000);
     const cancel = () => finish(new DOMException("Capture cancelled.", "AbortError"));
     const disconnect = () => {
       void chrome.runtime.lastError;
-      finish(Error(interrupted));
+      finish(interrupted);
     };
     function finish(outcome: Capture | Error) {
       clearTimeout(timeout);
@@ -105,13 +116,17 @@ export async function capture(
     }
     function receive(event: Record<string, unknown>) {
       try {
-        if (
+        if (event.type === "waiting") {
+          report.evidence = evidence(event.evidence);
+          onStage?.("waiting");
+        } else if (
           event.type === "progress" &&
           typeof event.count === "number" &&
           Number.isInteger(event.count) &&
           event.count >= 0 &&
           event.count <= MAX_MESSAGES
         ) {
+          report.count = event.count;
           onProgress(event.count);
         } else if (
           event.type === "chunk" &&
@@ -148,31 +163,44 @@ export async function capture(
             event.completeness === "partial" ||
             event.completeness === "unverified")
         ) {
+          report.evidence = evidence(event.evidence);
+          report.source = event.source;
+          report.strategy = event.strategy;
+          report.count = event.count;
+          report.completeness = report.mode === "visible" ? "partial" : event.completeness;
           finish({
             provider: providerId,
             url,
             title: event.title,
             source: event.source,
             strategy: event.strategy,
-            completeness: event.completeness,
+            completeness: report.mode === "visible" ? "partial" : event.completeness,
             messages
           });
-        } else if (event.type === "error" && event.code === "empty") {
-          finish(Error("No messages found. Let the conversation finish loading and try again."));
-        } else if (event.type === "error" && event.code === "size") {
-          finish(Error("Capture exceeds the size limit. Retry with fewer messages."));
-        } else finish(Error(interrupted));
+        } else if (
+          event.type === "error" &&
+          typeof event.code === "string" &&
+          Object.hasOwn(errors, event.code)
+        ) {
+          report.evidence = evidence(event.evidence);
+          finish(new CaptureFault(event.code as Failure));
+        } else finish(interrupted);
       } catch {
-        finish(Error("Invalid or oversized capture. Try a smaller conversation."));
+        finish(new CaptureFault("invalid"));
       }
     }
     signal.addEventListener("abort", cancel, { once: true });
     port.onDisconnect.addListener(disconnect);
     port.onMessage.addListener(receive);
     try {
-      port.postMessage({ type: "start", url, limit });
+      port.postMessage({
+        type: "start",
+        url,
+        limit,
+        ...(report.mode === "auto" ? {} : { mode: report.mode })
+      });
     } catch {
-      finish(Error(interrupted));
+      finish(interrupted);
     }
   });
 }

@@ -1,4 +1,4 @@
-import { capture, type Capture } from "../content/capture.ts";
+import { acquire } from "./recovery.ts";
 import {
   normalize,
   markdown,
@@ -41,7 +41,6 @@ async function init() {
   theme(settings.theme);
   const params = new URLSearchParams(location.search);
   const settingsOnly = !params.has("tab");
-  let data: Capture;
   const selected = new Set<number>();
   for (const key of ["theme", "format", "template", "scope", "githubFormat"] as const) {
     const input = field(key);
@@ -72,8 +71,25 @@ async function init() {
     settings.limit = n;
     saveSettings(settings).catch(problem);
   };
+  if (settingsOnly) {
+    el("layout").hidden = false;
+    repositories(settings, async () => {
+      throw Error("Capture a conversation first.");
+    });
+    el("layout").className = "settings";
+    el("section").textContent = "Settings";
+    el("settings").hidden = true;
+    el("annotations").hidden = true;
+    el<HTMLDetailsElement>("preferences").open = true;
+    status("Preferences are saved on this device. Choose GitHub to manage connections.");
+    return;
+  }
+  on("settings", async () => {
+    await openWorkspace();
+  });
+  const id = Number(params.get("tab"));
+  const data = await acquire(id, () => settings.limit);
   const prepare = async () => {
-    if (!data) throw Error("Capture a conversation first.");
     const result = await normalize(data, {
       title: field("title").value,
       selected: new Set(selected),
@@ -91,36 +107,7 @@ async function init() {
     return result;
   };
   repositories(settings, prepare);
-  if (settingsOnly) {
-    el("layout").className = "settings";
-    el("section").textContent = "Settings";
-    el("settings").hidden = true;
-    el("annotations").hidden = true;
-    el<HTMLDetailsElement>("preferences").open = true;
-    status("Preferences are saved on this device. Choose GitHub to manage connections.");
-    return;
-  }
-  on("settings", async () => {
-    await openWorkspace();
-  });
-  const id = Number(params.get("tab"));
-  const control = new AbortController();
-  on("cancel", () => control.abort());
-  on("stop", async () => {
-    await chrome.tabs.sendMessage(id, { type: "CHAT_ARCHIVE_STOP_AND_SAVE" }, { frameId: 0 });
-  });
-  el("loading").hidden = false;
-  status("Extracting… Keep this page and the source tab open.");
-  try {
-    data = await capture(
-      id,
-      (count) => status(`Extracting · ${count} messages found…`),
-      control.signal,
-      settings.limit
-    );
-  } finally {
-    el("loading").hidden = true;
-  }
+
   const rows = data.messages;
   const findings = new Map<number, string[]>();
   for (const [index, row] of rows.entries()) {
@@ -245,20 +232,6 @@ async function init() {
   };
   for (const id of ["title", "project", "tags", "notes"]) field(id).oninput = count;
   field("redact").onchange = render;
-  on("diagnostics", async () => {
-    const { provider, source, strategy, completeness } = data;
-    await navigator.clipboard.writeText(
-      JSON.stringify({
-        version: chrome.runtime.getManifest().version,
-        provider,
-        source,
-        strategy,
-        completeness,
-        count: rows.length
-      })
-    );
-    status("Copied diagnostics without titles, links or message text.");
-  });
   on("copy", async () => {
     await navigator.clipboard.writeText(markdown(await prepare(), settings.metadata));
     status("Copied Markdown.");

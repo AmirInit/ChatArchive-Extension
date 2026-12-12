@@ -29,7 +29,35 @@
           <button id="stop">Stop &amp; review</button><button id="cancel">Cancel</button>
         </div>
       </div>
-      <div id="layout">
+      <section id="recovery" class="card" hidden aria-labelledby="stage">
+        <div class="eyebrow" id="stage"></div>
+        <h1>Review the source conversation</h1>
+        <p id="failure"></p>
+        <div class="row">
+          <button class="primary" id="retry">Retry extraction</button>
+          <button id="source">Back to source ↗</button>
+        </div>
+        <div id="alternatives">
+          <h2>Other ways to capture</h2>
+          <p>
+            Read the page directly to skip provider requests and embedded data. Visible messages
+            takes a partial snapshot of mounted turns without scrolling.
+          </p>
+          <div class="row">
+            <button id="retryDom">Read page</button
+            ><button id="visible">Visible messages · partial</button>
+          </div>
+        </div>
+        <div class="row spread">
+          <small>Only technical details are included.</small>
+          <button class="quiet" id="copyFailure">Copy diagnostics</button>
+        </div>
+      </section>
+      <details id="reportPanel" hidden>
+        <summary>Sanitized diagnostics</summary>
+        <pre id="reportDetails"></pre>
+      </details>
+      <div id="layout" hidden>
         <section id="capture" hidden>
           <div class="eyebrow" id="provider"></div>
           <label for="title">Archive title</label
