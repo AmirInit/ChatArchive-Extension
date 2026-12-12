@@ -5,8 +5,10 @@
     return Array.isArray(value) ? value : [value];
   }
 
+  // Keep mixed layouts in document order without running separate queries for
+  // each fallback. Grouping also avoids repeated selector-list scans in jsdom.
   function queryAll(root, selectors) {
-    return Array.from(root.querySelectorAll(toArray(selectors).join(",")));
+    return Array.from(root.querySelectorAll(`:is(${toArray(selectors).join(",")})`));
   }
 
   function queryAllDeep(root, selectors, nodes = []) {
@@ -62,6 +64,78 @@
     });
   }
 
+  // Exclude stale branches, sidebars and composer text. Leave off-screen rows
+  // eligible. checkVisibility() tests CSS rendering, not viewport intersection.
+  const uiClasses =
+    /(?:^|\s)(?:inactive-branch|inactive|action-buttons|copy-button|sr-only|v-tooltip|code-block-decoration)(?:\s|$)/;
+  const uiTags = new Set([
+    "nav",
+    "aside",
+    "thinking-overlay",
+    "template",
+    "textarea",
+    "script",
+    "noscript",
+    "style",
+    "iframe",
+    "svg"
+  ]);
+
+  // This guard is shared by the row reader and nested Markdown renderer. Use
+  // cheap attribute checks instead of running long selector lists per element.
+  function isUi(node) {
+    const role = node.getAttribute("role");
+    const testId = node.getAttribute("data-testid");
+    const editable = node.getAttribute("contenteditable");
+    return (
+      uiTags.has(node.localName) ||
+      role === "navigation" ||
+      role === "dialog" ||
+      role === "textbox" ||
+      role === "toolbar" ||
+      (role === "tabpanel" && node.getAttribute("data-state") === "inactive") ||
+      testId === "sidebar" ||
+      testId === "composer" ||
+      node.hasAttribute("hidden") ||
+      node.hasAttribute("inert") ||
+      node.getAttribute("aria-hidden")?.toLowerCase() === "true" ||
+      (editable !== null && editable.toLowerCase() !== "false") ||
+      node.hasAttribute("data-chatgpt-composer") ||
+      node.getAttribute("data-markdown-text-tone") === "tertiary" ||
+      uiClasses.test(node.getAttribute("class") || "") ||
+      (node.hasAttribute("style") &&
+        (node.style.display === "none" ||
+          node.style.visibility === "hidden" ||
+          node.style.contentVisibility === "hidden"))
+    );
+  }
+
+  function isExcluded(node, cache) {
+    if (
+      node.checkVisibility &&
+      !node.checkVisibility({ visibilityProperty: true }) &&
+      globalScope.getComputedStyle(node).display !== "contents"
+    )
+      return true;
+    // A window can have thousands of siblings. Check shared ancestors once
+    // per synchronous batch and discard this cache across event-loop yields.
+    const path = [];
+    let blocked = false;
+    for (let ancestor = node; ancestor; ancestor = ancestor.parentElement) {
+      if (cache?.has(ancestor)) {
+        blocked = cache.get(ancestor);
+        break;
+      }
+      if (cache) path.push(ancestor);
+      if (isUi(ancestor)) {
+        blocked = true;
+        break;
+      }
+    }
+    for (const ancestor of path) cache.set(ancestor, blocked);
+    return blocked;
+  }
+
   function normalizeWhitespace(text) {
     return (text || "")
       .replace(/\r\n/g, "\n")
@@ -114,7 +188,9 @@
 
     let remaining = 32 * 1024 * 1024;
     Array.from(
-      document.querySelectorAll("script[type='application/json'],script#__NEXT_DATA__")
+      document.querySelectorAll(
+        "script[type='application/json']:not(#client-bootstrap),script#__NEXT_DATA__"
+      )
     ).forEach((script, index) => {
       if (remaining <= 0) return;
       const text = script.textContent?.trim();
@@ -206,7 +282,6 @@
   // flattening code indentation through an innerText/whitespace round trip.
   function getCleanText(element, adapter) {
     if (!element) return "";
-    const remove = adapter.removableSelectors.join(",");
     function children(node) {
       return Array.from(node.childNodes, render).join("");
     }
@@ -218,9 +293,12 @@
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return "";
       const tag = node.tagName.toLowerCase();
+      if (isUi(node)) return "";
       if (
-        ["style", "script", "noscript", "iframe", "svg", "template"].includes(tag) ||
-        node.matches(remove)
+        tag === "button" &&
+        !node.hasAttribute("data-citation") &&
+        !node.hasAttribute("data-filename") &&
+        !node.hasAttribute("data-pplx-citation-url")
       )
         return "";
       if (tag === "br") return "\n";
@@ -244,7 +322,7 @@
           node.getAttribute("title");
         return "[" + (tag === "img" ? "Image" : "File") + (label ? ": " + label : "") + "]";
       }
-      if (node.matches("[data-math], .katex, math")) {
+      if (tag === "math" || node.hasAttribute("data-math") || node.classList.contains("katex")) {
         const source =
           node.getAttribute("data-math") ||
           node.querySelector("annotation[encoding='application/x-tex']")?.textContent;
@@ -267,8 +345,10 @@
         );
         return "\n\n" + rows.map((row) => "| " + row.join(" | ") + " |").join("\n") + "\n\n";
       }
-      if (tag === "a") {
-        const href = linkTarget(node.getAttribute("href"));
+      if (tag === "a" || node.hasAttribute("data-pplx-citation-url")) {
+        const href = linkTarget(
+          node.getAttribute("data-pplx-citation-url") || node.getAttribute("href")
+        );
         const label = children(node).trim() || node.getAttribute("aria-label") || href;
         if (!href) return label;
         return "[" + label.replace(/\]/g, "\\]") + "](" + href + ")";
@@ -311,11 +391,13 @@
   }
 
   function getBestScroller(root, adapter) {
-    const selector = adapter.strategies.flatMap((s) => s.messageSelectors).join(",");
+    const selectors = adapter.strategies.flatMap((s) => s.messageSelectors);
     // Check ancestors of live turns first. Avoid forcing style recalculation for
     // every element in a 3,000-message page, including sidebars and code tokens.
-    const turns = root.querySelectorAll(selector);
-    for (const turn of [turns[0], turns[turns.length - 1]]) {
+    const turns = queryAll(root, selectors);
+    const first = turns.find((node) => !isExcluded(node));
+    const last = turns.findLast((node) => !isExcluded(node));
+    for (const turn of [first, last]) {
       for (let node = turn?.parentElement; node; node = node.parentElement) {
         if (
           node.clientHeight > 0 &&
@@ -349,6 +431,7 @@
     getCleanText,
     getBestScroller,
     inferAlternatingAuthor,
+    isExcluded,
     getCookieValue,
     matchesAnySelector,
     normalizeWhitespace,

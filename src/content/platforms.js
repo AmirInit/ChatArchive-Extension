@@ -1,16 +1,82 @@
 (function registerPlatformAdapters(globalScope) {
   const app = globalScope.ChatArchive;
 
-  const COMMON_REMOVALS = [
-    "button:not([data-citation]):not([data-filename])",
-    ".action-buttons",
-    ".copy-button",
-    ".sr-only",
-    ".v-tooltip",
-    ".code-block-decoration",
-    "[hidden]",
-    "[aria-hidden='true']"
-  ];
+  // Narrow role-specific boundaries can be nested in a generic exchange, or
+  // in one another. Keep the two speakers in a single document-order pass.
+  const explicit = {
+    user: [
+      "[data-role='user']",
+      "[data-message-author-role='user']",
+      "[data-testid='user-message']"
+    ],
+    assistant: [
+      "[data-role='assistant']",
+      "[data-message-author-role='assistant']",
+      "[data-testid='assistant-message']"
+    ]
+  };
+  const boundaries = {
+    chatgpt: {
+      user: [
+        "[data-turn='user']",
+        "[data-user-message-bubble]:not([data-user-message-bubble='false'])",
+        "[data-content-search-unit-key$=':user']",
+        "[data-chatgpt-search-unit-key$=':user']"
+      ],
+      assistant: [
+        "[data-turn='assistant']",
+        "[data-content-search-unit-key$=':assistant']",
+        "[data-chatgpt-search-unit-key$=':assistant']",
+        "[data-markdown-text-style='assistant-message']:not([data-markdown-text-tone='tertiary'])"
+      ]
+    },
+    claude: {
+      user: [".font-user-message", "[class~='!font-user-message']"],
+      assistant: [
+        ".font-claude-response",
+        ".font-claude-response-body",
+        ".font-claude-message",
+        "[data-is-streaming]"
+      ]
+    },
+    gemini: {
+      user: [
+        "user-query",
+        "user-query-content",
+        ".user-query",
+        ".query-content",
+        ".user-message",
+        "chat-window-content .query-text",
+        "#chat-history .query-text"
+      ],
+      assistant: [
+        "model-response",
+        ".model-response",
+        ".model-message",
+        "[data-message-author-role='model']",
+        "chat-window-content response-container",
+        "#chat-history response-container",
+        "chat-window-content message-content",
+        "#chat-history message-content"
+      ]
+    },
+    perplexity: {
+      user: [
+        "[data-author='user']",
+        "main [class~='group/query']",
+        "main [data-testid='query']",
+        "[role='main'] [class~='group/query']",
+        "main [data-testid='thread-query']"
+      ],
+      assistant: [
+        "[data-author='assistant']",
+        "main [data-testid='answer']",
+        "main .prose",
+        "[role='main'] .prose",
+        "main [data-testid='thread-answer']"
+      ]
+    }
+  };
 
   function collectAttributeHints(node) {
     const hints = [];
@@ -129,9 +195,8 @@
       userLabel: "You",
       assistantLabel: "ChatGPT",
       preferStateExtraction: true,
-      removableSelectors: COMMON_REMOVALS,
       headerCleanupPatterns: [/^(ChatGPT|You)(?::|\n)\s*/i],
-      titleSelectors: ["title", "[data-testid='chat-title']", "nav [class*='active']", "h1"],
+      titleSelectors: ["[data-testid='chat-title']", "title", "main > h1"],
       preferredScrollSelectors: [
         "main",
         "[role='main']",
@@ -203,14 +268,13 @@
       userLabel: "You",
       assistantLabel: "Gemini",
       preferStateExtraction: true,
-      removableSelectors: COMMON_REMOVALS,
       headerCleanupPatterns: [
         /^(You said|Gemini said|Google Gemini|Draft \d+|View other drafts)(?::|\n)\s*/gi
       ],
       titleSelectors: [
+        "[data-test-id='conversation'].is-active .title-text",
         "main h1",
         "[role='main'] h1",
-        "h1",
         "main [data-test-id='conversation-title']",
         "main .conversation-title",
         "[data-test-id='conversation-title']",
@@ -282,7 +346,6 @@
       userLabel: "You",
       assistantLabel: "DeepSeek",
       preferApiExtraction: true,
-      removableSelectors: COMMON_REMOVALS,
       headerCleanupPatterns: [/^(DeepSeek|You)(?::|\n)\s*/i],
       preferredScrollSelectors: ["main", "[role='main']", "[class*='chat']", "[class*='message']"],
       excludedScrollSelectors: ["nav", "aside", "[class*='sidebar']"],
@@ -382,7 +445,6 @@
       displayName: "Grok",
       userLabel: "You",
       assistantLabel: "Grok",
-      removableSelectors: COMMON_REMOVALS,
       headerCleanupPatterns: [/^(Grok|You)(?::|\n)\s*/i],
       preferredScrollSelectors: [
         "#last-reply-container",
@@ -456,7 +518,6 @@
       userLabel: "You",
       assistantLabel: "Perplexity",
       preferPageExtraction: true,
-      removableSelectors: COMMON_REMOVALS,
       headerCleanupPatterns: [/^(Perplexity|You)(?::|\n)\s*/i],
       titleSelectors: ["h1", "main h1", "[data-testid='thread-title']", "title"],
       preferredScrollSelectors: [
@@ -499,9 +560,13 @@
       ],
       async extractFromPage(globalObject) {
         // Do not reduce a full thread to one title and an answer.
-        const hasTurns = globalObject.document.querySelector(
-          ".thread-message, [data-testid='user-message'], [data-role='user'], [data-author='user']"
-        );
+        const hasTurns =
+          app.utils
+            .queryAll(globalObject.document, this.roles.user + ",.thread-message")
+            .some((node) => !app.utils.isExcluded(node)) ||
+          app.utils
+            .queryAll(globalObject.document, this.roles.assistant)
+            .filter((node) => !app.utils.isExcluded(node)).length > 1;
         const messages = hasTurns ? [] : extractPerplexityPageMessages(globalObject.document, this);
         return {
           strategyId: "perplexity-page",
@@ -547,9 +612,13 @@
       userLabel: "You",
       assistantLabel: "Claude",
       preferApiExtraction: true,
-      removableSelectors: COMMON_REMOVALS,
       headerCleanupPatterns: [/^(Claude|You)(?::|\n)\s*/i],
-      titleSelectors: ["[data-testid='chat-title-button']", "header h1", "title"],
+      titleSelectors: [
+        "[data-testid='chat-title-button']",
+        "[data-testid='page-header']",
+        "header h1",
+        "title"
+      ],
       preferredScrollSelectors: ["main", "[role='main']", "[data-testid='chat-message']"],
       excludedScrollSelectors: ["nav", "aside", "[class*='sidebar']"],
       strategies: [
@@ -602,46 +671,18 @@
           `https://claude.ai/api/organizations/${orgId}/chat_conversations/${chatId}?tree=True&rendering_mode=messages&render_all_tools=true`,
           signal
         );
-        if (data.uuid && data.uuid !== chatId) throw Error("Mismatched conversation");
-        let rows = data.chat_messages || [];
-        const leaf = data.current_leaf_message_uuid;
-        if (leaf) {
-          const nodes = new Map(rows.map((row) => [row.uuid, row]));
-          rows = ancestry(nodes, leaf, (row) => row.parent_message_uuid);
-        } else {
-          const parents = rows.map((row) => row.parent_message_uuid).filter(Boolean);
-          if (new Set(parents).size !== parents.length) throw Error("Unknown branch");
-        }
-        let partial = Boolean(data.has_more);
-        const messages = [];
-        for (const row of rows) {
-          if (!["assistant", "human", "user"].includes(row.sender)) {
-            partial = true;
-            continue;
-          }
-          let content = formatClaudeApiContent(row.content);
-          if (!content && typeof row.text === "string") content = row.text;
-          for (const file of [...(row.files || []), ...(row.attachments || [])]) {
-            if (typeof file.file_name === "string") content += "\n\n[File: " + file.file_name + "]";
-            partial = true;
-          }
-          if (row.stop_reason === "max_tokens" || row.truncated || !content.trim()) partial = true;
-          if (!content.trim()) continue;
-          messages.push({
-            author: row.sender === "assistant" ? "Claude" : "You",
-            content: content.trim(),
-            strategy: "claude-api",
-            ...metadata(row.uuid, row.parent_message_uuid, row.model, row.created_at)
-          });
-        }
-        return {
-          strategyId: "claude-api",
-          messages,
-          partial,
-          title: typeof data.name === "string" ? data.name : "",
-          branch: Boolean(leaf && data.uuid === chatId),
-          score: messages.length * 20
-        };
+        return normalizeClaude(data, chatId, "claude-api");
+      },
+      async extractFromState(globalObject) {
+        const chatId = globalObject.location.pathname.match(/^\/chat\/([\w-]{1,128})\/?$/)?.[1];
+        if (!chatId) return { messages: [] };
+        const candidates = app.utils
+          .collectStatePayloads(globalObject)
+          .map(({ value }) => value.props?.pageProps?.conversation || value.conversation)
+          .filter((row) => row?.uuid === chatId && Array.isArray(row.chat_messages));
+        return candidates.length === 1
+          ? normalizeClaude(candidates[0], chatId, "claude-state")
+          : { messages: [] };
       },
       inferAuthor(messageNode, authorElement, textContent) {
         const { matchesAnySelector } = app.utils;
@@ -688,7 +729,6 @@
       displayName: "Mistral",
       userLabel: "You",
       assistantLabel: "Mistral",
-      removableSelectors: COMMON_REMOVALS,
       headerCleanupPatterns: [/^(Mistral|You)(?::|\n)\s*/i],
       preferredScrollSelectors: ["main", "[role='main']", "div.flex.flex-col.gap-2"],
       excludedScrollSelectors: ["nav", "aside", "[class*='sidebar']"],
@@ -721,7 +761,6 @@
       displayName: "HuggingChat",
       userLabel: "You",
       assistantLabel: "HuggingChat",
-      removableSelectors: COMMON_REMOVALS,
       headerCleanupPatterns: [/^(HuggingChat|You)(?::|\n)\s*/i],
       preferredScrollSelectors: ["main", "[role='main']", "div.group.relative.flex"],
       excludedScrollSelectors: ["nav", "aside", "[class*='sidebar']"],
@@ -746,7 +785,6 @@
       displayName: "Meta AI",
       userLabel: "You",
       assistantLabel: "Meta AI",
-      removableSelectors: COMMON_REMOVALS,
       headerCleanupPatterns: [/^(Meta AI|You)(?::|\n)\s*/i],
       preferredScrollSelectors: [
         "main",
@@ -778,7 +816,6 @@
       displayName: "Poe",
       userLabel: "You",
       assistantLabel: "Poe",
-      removableSelectors: COMMON_REMOVALS,
       headerCleanupPatterns: [/^(Poe|You)(?::|\n)\s*/i],
       preferredScrollSelectors: [
         "main",
@@ -821,7 +858,6 @@
       userLabel: "You",
       assistantLabel: "Copilot",
       preferPageExtraction: true,
-      removableSelectors: COMMON_REMOVALS,
       headerCleanupPatterns: [/^(Copilot|You)\s+said[\s:,-]*/i, /^(Copilot|You)(?::|\n)\s*/i],
       titleSelectors: [
         "[data-testid='conversation-title']",
@@ -975,7 +1011,6 @@
       displayName: "Phind",
       userLabel: "You",
       assistantLabel: "Phind",
-      removableSelectors: COMMON_REMOVALS,
       headerCleanupPatterns: [/^(Phind|You)(?::|\n)\s*/i],
       preferredScrollSelectors: ["main", "[role='main']", "[data-testid='home-container']"],
       excludedScrollSelectors: ["nav", "aside", "[class*='sidebar']"],
@@ -1007,7 +1042,6 @@
       displayName: "You.com",
       userLabel: "You",
       assistantLabel: "You.com",
-      removableSelectors: COMMON_REMOVALS,
       headerCleanupPatterns: [/^(You\.com|You)(?::|\n)\s*/i],
       preferredScrollSelectors: [
         "main",
@@ -1059,6 +1093,50 @@
       clearTimeout(timeout);
       signal.removeEventListener("abort", abort);
     }
+  }
+
+  function normalizeClaude(data, chatId, strategy) {
+    if (data.uuid && data.uuid !== chatId) throw Error("Mismatched conversation");
+    let rows = data.chat_messages || [];
+    const leaf = data.current_leaf_message_uuid;
+    if (leaf) {
+      const nodes = new Map(rows.map((row) => [row.uuid, row]));
+      rows = ancestry(nodes, leaf, (row) => row.parent_message_uuid);
+    } else {
+      const parents = rows.map((row) => row.parent_message_uuid).filter(Boolean);
+      if (new Set(parents).size !== parents.length) throw Error("Unknown branch");
+    }
+    let partial = Boolean(data.has_more);
+    const messages = [];
+    for (const row of rows) {
+      if (row.is_hidden) continue;
+      if (!["assistant", "human", "user"].includes(row.sender)) {
+        partial = true;
+        continue;
+      }
+      let content = formatClaudeApiContent(row.content);
+      if (!content && !row.content?.length && typeof row.text === "string") content = row.text;
+      for (const file of [...(row.files || []), ...(row.attachments || [])]) {
+        if (typeof file.file_name === "string") content += "\n\n[File: " + file.file_name + "]";
+        partial = true;
+      }
+      if (row.stop_reason === "max_tokens" || row.truncated || !content.trim()) partial = true;
+      if (!content.trim()) continue;
+      messages.push({
+        author: row.sender === "assistant" ? "Claude" : "You",
+        content: content.trim(),
+        strategy,
+        ...metadata(row.uuid, row.parent_message_uuid, row.model, row.created_at)
+      });
+    }
+    return {
+      strategyId: strategy,
+      messages,
+      partial,
+      title: typeof data.name === "string" ? data.name : "",
+      branch: Boolean(strategy === "claude-api" && leaf && data.uuid === chatId),
+      score: messages.length * 20
+    };
   }
 
   function formatClaudeApiContent(items) {
@@ -1164,16 +1242,15 @@
     const answerCandidates = queryAll(documentObject, [
       "main .prose",
       "main .markdown",
-      "main article",
-      "main [class*='answer']",
-      "main [class*='response']",
-      "main section"
+      "main [data-testid='answer']",
+      "main [data-testid='thread-answer']"
     ]);
 
     let bestAnswer = "";
     answerCandidates.forEach((candidate) => {
+      if (app.utils.isExcluded(candidate)) return;
       const text = getCleanText(candidate, adapter);
-      if (text.length > bestAnswer.length && text.length > 80 && text !== title) {
+      if (text.length > bestAnswer.length && text !== title) {
         bestAnswer = text;
       }
     });
@@ -1239,19 +1316,30 @@
     const chatId = globalObject.location.pathname.match(/\/(?:c|share)\/([\w-]+)\/?$/)?.[1];
     if (!chatId) return { messages: [] };
     const candidates = [];
-    for (const { value } of collectStatePayloads(globalObject)) {
+    for (const { value, source } of collectStatePayloads(globalObject)) {
       const props = value?.props?.pageProps;
-      const conversation = props?.conversation || props?.serverResponse?.data || value.conversation;
+      const conversation =
+        props?.conversation ||
+        props?.serverResponse?.data ||
+        value.conversation ||
+        (value.mapping && value.current_node && value.conversation_id === chatId ? value : null);
       if (!conversation?.mapping) continue;
-      const id = conversation.conversation_id || conversation.id;
+      const id = conversation.conversation_id || conversation.conversationId || conversation.id;
       if (id && id !== chatId) continue;
+      if (
+        [conversation.conversation_id, conversation.conversationId].some(
+          (value) => value && value !== chatId
+        )
+      )
+        continue;
+      if (!id && source !== "script#__NEXT_DATA__" && source !== "window.__NEXT_DATA__") continue;
       if (!id && document.querySelector("[data-message-author-role]")) continue;
       candidates.push(conversation);
     }
     if (candidates.length !== 1) return { messages: [] };
     const [chat] = candidates;
     const nodes = new Map(Object.entries(chat.mapping));
-    const leaf = chat.current_node;
+    const leaf = chat.current_node || chat.currentNode;
     if (!leaf && [...nodes.values()].some((n) => n?.children?.length > 1 || n?.parent))
       return { messages: [] };
     const rows = leaf ? ancestry(nodes, leaf, (node) => node.parent) : Array.from(nodes.values());
@@ -1262,7 +1350,15 @@
       const role = message.author?.role || message.role;
       if (!["user", "assistant", "tool"].includes(role)) continue;
       if (message.recipient && message.recipient !== "all") continue;
-      if (["thoughts", "reasoning_recap", "reasoning"].includes(message.content?.content_type))
+      if (
+        [
+          "thoughts",
+          "reasoning_recap",
+          "reasoning",
+          "user_editable_context",
+          "model_editable_context"
+        ].includes(message.content?.content_type)
+      )
         continue;
       const content = flattenStateText(message.content || message.parts).trim();
       if (
@@ -1281,7 +1377,9 @@
         ...metadata(message.id, parent, message.metadata?.model_slug, message.create_time)
       });
     }
-    const mounted = document.querySelectorAll("[data-message-author-role]");
+    const mounted = app.utils
+      .queryAll(document, "[data-message-author-role]")
+      .filter((node) => !app.utils.isExcluded(node));
     const ids = new Set(messages.map((m) => m.id));
     if (
       mounted.length > messages.length ||
@@ -1292,7 +1390,10 @@
     return {
       messages,
       title: typeof chat.title === "string" ? normalizeWhitespace(chat.title) : "",
-      branch: Boolean(leaf && (chat.id === chatId || chat.conversation_id === chatId)),
+      branch: Boolean(
+        leaf &&
+        (chat.id === chatId || chat.conversation_id === chatId || chat.conversationId === chatId)
+      ),
       partial
     };
   }
@@ -1305,12 +1406,16 @@
     const mounted = document.querySelectorAll(
       "user-query, model-response, .query-content, .model-response"
     );
-    for (const { value } of collectStatePayloads(globalObject)) {
-      const conversation = value.conversation;
+    for (const { value, source } of collectStatePayloads(globalObject)) {
+      const conversation = value.conversation || value.props?.pageProps?.conversation;
       if (!Array.isArray(conversation?.turns)) continue;
       const id = conversation.conversationId || conversation.id;
       if (id && id !== chatId) continue;
-      if (!id && mounted.length) continue;
+      if (
+        !id &&
+        (mounted.length || !["script#__GEMINI_STATE__", "window.__STATE__"].includes(source))
+      )
+        continue;
       const history = Array.isArray(value.history) ? value.history : [];
       const title =
         conversation.title ||
@@ -1361,7 +1466,6 @@
       displayName,
       userLabel: "You",
       assistantLabel: displayName,
-      removableSelectors: COMMON_REMOVALS,
       headerCleanupPatterns: [],
       titleSelectors: ["[data-testid='chat-title']", "title"],
       preferredScrollSelectors: ["main"],
@@ -1388,6 +1492,21 @@
           ? "You"
           : displayName;
       }
+    });
+  }
+
+  for (const adapter of adapters) {
+    const rules = boundaries[adapter.id];
+    if (!rules) continue;
+    const users = [...explicit.user, ...rules.user];
+    const assistants = [...explicit.assistant, ...rules.assistant];
+    const messages = [...users, ...assistants];
+    adapter.roles = { user: users.join(","), assistant: assistants.join(",") };
+    adapter.turnSelector = [adapter.turnSelector, ...messages].join(",");
+    adapter.strategies.push({
+      id: adapter.id + "-turns",
+      messageSelectors: messages,
+      contentSelectors: []
     });
   }
 

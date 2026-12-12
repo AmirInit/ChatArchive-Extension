@@ -5,6 +5,7 @@
     getBestScroller,
     getCleanText,
     inferAlternatingAuthor,
+    isExcluded,
     normalizeWhitespace,
     queryAll,
     wait
@@ -13,7 +14,12 @@
   function collectTitle(root, adapter) {
     for (const selector of adapter.titleSelectors || ["title"]) {
       const node = root.querySelector(selector);
-      const title = normalizeWhitespace(node?.textContent);
+      if (
+        !node ||
+        (node.tagName !== "TITLE" && !node.classList.contains("title-text") && isExcluded(node))
+      )
+        continue;
+      const title = normalizeWhitespace(node.textContent);
       if (
         title &&
         title.toLowerCase() !== adapter.displayName.toLowerCase() &&
@@ -49,14 +55,34 @@
     const selectors = strategies.map((s) => s.messageSelectors.join(","));
     const nodes = queryAll(root, selectors);
     const wrappers = new Set(nodes);
+    const isTurn = (node) =>
+      node.hasAttribute("data-message-author-role") || node.matches(adapter.turnSelector);
+    const explicit = adapter.roles && nodes.some((node) => isTurn(node) && !isExcluded(node));
     // A generic article can contain several actual turns. Prefer provider
     // boundaries in that subtree while leaving sibling fallback layouts intact.
     if (adapter.turnSelector) {
       for (const node of nodes) {
-        if (!node.matches(adapter.turnSelector) && node.querySelector(adapter.turnSelector))
+        if (isTurn(node)) {
+          // A virtual turn shell can contain mounted and hidden alternatives.
+          if (
+            adapter.roles &&
+            !node.hasAttribute("data-message-author-role") &&
+            (node.querySelector("[data-message-author-role]") ||
+              (node.matches("[data-testid=chat-message]") &&
+                node.querySelector(adapter.roles.user)))
+          )
+            wrappers.delete(node);
+          continue;
+        }
+        const generic = node.matches("article, [role=article], .conversation-container > div");
+        if (
+          (explicit && generic && !node.matches("[data-testid^='conversation-turn-']")) ||
+          node.querySelector(adapter.turnSelector)
+        )
           wrappers.delete(node);
       }
     }
+    let exclusions = new WeakMap();
     const used = new Set();
     const messages = [];
     let partial = false;
@@ -77,11 +103,14 @@
         partial = true;
         break;
       }
-      if (++index % 128 === 0) yield snapshot();
+      if (++index % 128 === 0) {
+        yield snapshot();
+        exclusions = new WeakMap();
+      }
       if (!wrappers.has(node)) continue;
       let parent = node.parentElement;
       while (parent && !wrappers.has(parent)) parent = parent.parentElement;
-      if (parent || node.closest("nav, aside, [hidden], [aria-hidden=true]")) continue;
+      if (parent || isExcluded(node, exclusions)) continue;
       const strategy = strategies[selectors.findIndex((s) => node.matches(s))];
       const roleNode = node.hasAttribute("data-message-author-role")
         ? node
@@ -92,21 +121,28 @@
         (adapter.turnSelector && body.matches(adapter.turnSelector)
           ? body
           : firstMatch(body, strategy.contentSelectors) || body);
+      if (contentNode !== node && isExcluded(contentNode, exclusions)) continue;
       const content = getCleanText(contentNode, adapter);
       if (!content) {
         partial = true;
         continue;
       }
       const role = roleNode?.getAttribute("data-message-author-role");
-      let author =
-        role === "tool"
-          ? "tool"
-          : role === "system"
-            ? "system"
-            : adapter.inferAuthor(node, roleNode, content);
+      let author;
+      if (role === "tool" || role === "system") author = role;
+      else if (role === "user") author = adapter.userLabel;
+      else if (role === "assistant" || role === "model") author = adapter.assistantLabel;
+      else if (adapter.roles && body.matches(adapter.roles.user)) author = adapter.userLabel;
+      else if (adapter.roles && body.matches(adapter.roles.assistant))
+        author = adapter.assistantLabel;
+      else author = adapter.inferAuthor(node, roleNode, content);
       if (!author || author.length > 30) author = inferAlternatingAuthor(messages.length, adapter);
       const message = { author, content, strategy: strategy.id };
-      const id = body.getAttribute("data-message-id") || node.getAttribute("data-message-id");
+      const id =
+        body.getAttribute("data-message-id") ||
+        node.getAttribute("data-message-id") ||
+        body.getAttribute("data-content-search-message-ids") ||
+        body.getAttribute("data-chatgpt-search-message-ids");
       if (id && /^[\w-]{1,160}$/.test(id)) message.id = id;
       const model = body.getAttribute("data-message-model-slug") || node.getAttribute("data-model");
       if (model && /^[\w./:+-]{1,160}$/.test(model)) message.model = model;
@@ -191,7 +227,7 @@
     for (let i = 0; i < overlap; i++) {
       const index = all.length - overlap + i;
       if (!same(all[index], rows[i])) gap = true;
-      all[index] = rows[i];
+      else all[index] = rows[i];
     }
     for (let i = overlap; i < rows.length; i++) all.push(rows[i]);
     return gap;
@@ -203,8 +239,10 @@
     control = createStopController(),
     options = {}
   ) {
-    const scroller = getBestScroller(root, adapter);
+    const mountedOnly = options.mode === "visible";
+    const scroller = mountedOnly ? root.documentElement : getBestScroller(root, adapter);
     const initial = scroller.scrollTop;
+    const initialUrl = globalScope.location.href;
     const deadline = Date.now() + 120_000;
     const delay = Math.min(500, Math.max(1, options.scrollSpeed || 150));
     const limit = options.messageLimit || 100_000;
@@ -219,18 +257,25 @@
     let steps = 0;
     const interrupted = () => control.stopRequested || Date.now() >= deadline || ++steps > 1200;
     const move = async (position) => {
+      if (globalScope.location.href !== initialUrl) throw Error("Source changed.");
       scroller.scrollTop = position;
       await wait(delay);
     };
-    const scrollable = scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight;
+    const scrollable =
+      !mountedOnly && scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight;
     // A fully mounted transcript is common. Track the final row to avoid
     // thousands of no-op scrolls and repeated scans of an unchanged long DOM.
-    const selector = adapter.strategies.flatMap((s) => s.messageSelectors).join(",");
-    const initialNodes = scrollable ? scroller.querySelectorAll(selector) : [];
+    const initialNodes = scrollable
+      ? queryAll(
+          scroller,
+          adapter.strategies.flatMap((s) => s.messageSelectors)
+        )
+      : [];
     const tail = initialNodes[initialNodes.length - 1];
     const tailId = tail?.getAttribute("data-message-id");
     const tailText = tail?.textContent;
     const tailPresent = () =>
+      tailText?.trim() &&
       tail?.isConnected &&
       tail.getAttribute("data-message-id") === tailId &&
       tail.textContent === tailText;
@@ -266,14 +311,14 @@
         const window = batch.value;
         partial = mergeWindow(messages, window, lastPosition) || window.partial || partial;
         lastPosition = window.lastPosition;
-        strategyId = window.strategyId;
+        if (window.strategyId !== "none") strategyId = window.strategyId;
         expected = Math.max(expected, window.expected);
         progress(messages.length);
         if (interrupted() || messages.length >= limit) {
           partial = true;
           break;
         }
-        if (!scrollable || staticList) break;
+        if (!scrollable || (staticList && !window.partial && expected <= messages.length)) break;
         const previous = scroller.scrollTop;
         const bottom = scroller.scrollHeight - scroller.clientHeight;
         if (previous >= bottom - 1) {
@@ -292,7 +337,13 @@
         }
         // If a non-virtual list was opened mid-thread, a final sample at the
         // bottom loads newer turns without traversing every mounted paragraph.
-        if (messages.length >= 100 && tailPresent() && initialNodes[0]?.isConnected) {
+        if (
+          !window.partial &&
+          expected <= messages.length &&
+          messages.length >= 100 &&
+          tailPresent() &&
+          initialNodes[0]?.isConnected
+        ) {
           const first = initialNodes[0];
           await move(scroller.scrollHeight - scroller.clientHeight);
           staticList = first.isConnected && tailPresent();
@@ -303,16 +354,47 @@
         }
       }
     } finally {
-      if (scrollable && scroller.isConnected) scroller.scrollTop = initial;
+      if (scrollable && scroller.isConnected && globalScope.location.href === initialUrl)
+        scroller.scrollTop = initial;
     }
     messages.length = Math.min(messages.length, limit);
     return {
       messages,
-      strategyId,
+      strategyId: strategyId || "none",
       title,
       score: scoreMessages(adapter, strategyId, messages),
-      partial: partial || expected > messages.length
+      partial: mountedOnly || partial || expected > messages.length
     };
+  }
+
+  // Static application JSON can lag behind a client-side navigation or a
+  // regenerated answer. A disagreeing visible endpoint wins over stale state.
+  function matchesMountedState(root, adapter, candidate) {
+    const mounted = queryAll(root, adapter.turnSelector).filter(
+      (node) => !isExcluded(node) && !node.parentElement?.closest(adapter.turnSelector)
+    );
+    if (!mounted.length) return true;
+    if (mounted.length > candidate.messages.length) return false;
+    const ids = new Set(candidate.messages.map((m) => m.id).filter(Boolean));
+    const simplify = (text) =>
+      normalizeWhitespace(text)
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, "") || text.trim();
+    for (const node of new Set([mounted[0], mounted.at(-1)])) {
+      const id = node.getAttribute("data-message-id");
+      if (id && ids.size && !ids.has(id)) return false;
+      const content = simplify(getCleanText(node, adapter));
+      if (!content) continue;
+      const author = node.matches(adapter.roles.user) ? adapter.userLabel : adapter.assistantLabel;
+      if (
+        !candidate.messages.some(
+          (m) =>
+            m.author === author && (!id || !m.id || m.id === id) && simplify(m.content) === content
+        )
+      )
+        return false;
+    }
+    return true;
   }
 
   async function extractConversation(
@@ -324,6 +406,15 @@
     const adapter = app.platforms.findAdapter(hostname);
     if (!adapter || protocol !== "https:" || port) throw Error("Unsupported conversation origin.");
     const diagnostics = {};
+    const mode = options.mode ?? "auto";
+    if (!["auto", "dom", "visible"].includes(mode)) throw Error("Unsupported capture mode.");
+    const attempt = (source, count, unavailable = false) => {
+      options.onAttempt?.({
+        source,
+        outcome: unavailable ? "unavailable" : count ? "found" : "empty",
+        count
+      });
+    };
     let result;
     let source = "dom";
     for (const [kind, method] of [
@@ -331,9 +422,22 @@
       ["state", "extractFromState"],
       ["page", "extractFromPage"]
     ]) {
-      if (!adapter[method] || control.stopRequested) continue;
+      if (mode !== "auto" || control.stopRequested) break;
+      if (!adapter[method] || (kind === "api" && options.skipApi === true)) continue;
       try {
         const candidate = await adapter[method](globalScope, control.controller.signal);
+        if (
+          kind === "state" &&
+          candidate.messages.length &&
+          !matchesMountedState(root, adapter, candidate)
+        ) {
+          attempt(kind, 0, true);
+          continue;
+        }
+        if (options.transcriptOnly && candidate.strategyId === "perplexity-page") {
+          candidate.messages = candidate.messages.filter((m) => m.author !== adapter.userLabel);
+        }
+        attempt(kind, candidate.messages.length);
         if (candidate.messages.length) {
           result = candidate;
           source = kind;
@@ -341,16 +445,15 @@
         }
       } catch {
         diagnostics[kind + "Error"] = "unavailable";
+        attempt(kind, 0, true);
       }
     }
     if (href !== globalScope.location.href) throw Error("Source changed.");
-    if (!result) result = await captureWhileScrolling(root, adapter, control, options);
-    if (href !== globalScope.location.href) throw Error("Source changed.");
-    // Preserve legacy fixture semantics only in the low-level page reader.
-    // The exported transcript should never present a page title as a real turn.
-    if (options.transcriptOnly && result.strategyId === "perplexity-page") {
-      result.messages = result.messages.filter((m) => m.author !== adapter.userLabel);
+    if (!result) {
+      result = await captureWhileScrolling(root, adapter, control, options);
+      attempt("dom", result.messages.length);
     }
+    if (href !== globalScope.location.href) throw Error("Source changed.");
     const limit = options.messageLimit || 0;
     if (limit > 0 && result.messages.length > limit) {
       result.messages.length = limit;
