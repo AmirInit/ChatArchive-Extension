@@ -1,3 +1,4 @@
+import { contextBundle } from "./context.ts";
 import { bodyText, markdown, type Conversation } from "./model.ts";
 import { filename } from "./safety.ts";
 export function plain(c: Conversation) {
@@ -37,17 +38,19 @@ export function download(c: Conversation, format: string, template: string, meta
       Object.hasOwn(values, key) ? values[key]! : ""
     )
   );
-  const ext = format === "obsidian" ? "md" : format;
+  const ext = format === "obsidian" ? "md" : format === "context" ? "context.md" : format;
   const content =
-    format === "json"
-      ? JSON.stringify(c, null, 2)
-      : format === "html"
-        ? html(c)
-        : format === "txt"
-          ? plain(c)
-          : format === "csv"
-            ? csv(c)
-            : markdown(c, metadata || format === "obsidian");
+    format === "context"
+      ? contextBundle(c)
+      : format === "json"
+        ? JSON.stringify(c, null, 2)
+        : format === "html"
+          ? html(c)
+          : format === "txt"
+            ? plain(c)
+            : format === "csv"
+              ? csv(c)
+              : markdown(c, metadata || format === "obsidian");
   const link = document.createElement("a");
   link.download = base + "--" + c.extraction.completeness + "-" + c.id.slice(0, 10) + "." + ext;
   link.href = URL.createObjectURL(new Blob([content], { type: "application/octet-stream" }));

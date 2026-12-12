@@ -40,7 +40,8 @@ export function migrate(raw: Record<string, unknown>): Settings {
     history: []
   };
 }
-export async function readSettings() {
+const previous = new WeakMap<Settings, Settings>();
+async function snapshot() {
   await chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
   return migrate(
     await chrome.storage.local.get([
@@ -52,6 +53,33 @@ export async function readSettings() {
     ])
   );
 }
+export async function readSettings() {
+  const value = await snapshot();
+  previous.set(value, structuredClone(value));
+  return value;
+}
+
+// Never let another open review tab restore an old profile or undo unrelated changes.
+export function mergePreferences(before: Settings, after: Settings, latest: Settings): Settings {
+  const merged = { ...latest };
+  for (const key of Object.keys(after) as (keyof Settings)[]) {
+    const old = JSON.stringify(before[key]);
+    const next = JSON.stringify(after[key]);
+    if (old === next) continue;
+    const current = JSON.stringify(latest[key]);
+    if (current !== old && current !== next)
+      throw Error(
+        "Preferences changed in another tab. Reopen settings before changing the same preference."
+      );
+    Object.assign(merged, { [key]: after[key] });
+  }
+  return merged;
+}
 export function saveSettings(value: Settings) {
-  return chrome.storage.local.set({ archiveSettings: value });
+  const after = structuredClone(value);
+  return navigator.locks.request("chatarchive-preferences", async () => {
+    const data = mergePreferences(previous.get(value)!, after, await snapshot());
+    await chrome.storage.local.set({ archiveSettings: data });
+    previous.set(value, after);
+  });
 }
