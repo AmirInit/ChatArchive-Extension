@@ -230,8 +230,8 @@
         }
       ],
       fetchConversation: chatGPTRequest,
-      async extractFromState(globalObject) {
-        const result = extractChatGptStateMessages(globalObject);
+      async extractFromState(globalObject, _signal, options = {}) {
+        const result = extractChatGptStateMessages(globalObject, options);
         return {
           strategyId: "chatgpt-state",
           ...result,
@@ -1073,6 +1073,16 @@
     }
   ];
 
+  // Emit only locally assigned categories. A caught fetch error, status text,
+  // JSON body or parser exception may itself contain a credential or private URL.
+  class ProviderFailure extends Error {
+    constructor(reason, status) {
+      super("Provider unavailable");
+      this.code = reason;
+      if (Number.isInteger(status) && status >= 100 && status <= 599) this.status = status;
+    }
+  }
+
   // Enforce the decoded byte limit as well as advertised Content-Length.
   // A single shared budget covers all pages from a paginated conversation.
   async function providerRequest(
@@ -1080,14 +1090,17 @@
     url,
     signal,
     headers,
-    budget = { remaining: 64 * 1024 * 1024 }
+    budget = { remaining: 64 * 1024 * 1024 },
+    received
   ) {
-    if (new URL(url).origin !== globalObject.location.origin || signal.aborted)
-      throw Error("Provider unavailable");
+    if (new URL(url).origin !== globalObject.location.origin) throw new ProviderFailure("route");
+    if (signal.aborted) throw new ProviderFailure("aborted");
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal.addEventListener("abort", abort, { once: true });
     const timeout = setTimeout(abort, 12_000);
+    let status;
+    let decoding = false;
     try {
       const response = await globalObject.fetch(url, {
         method: "GET",
@@ -1099,18 +1112,18 @@
         signal: controller.signal,
         headers
       });
-      if (!response.ok) {
-        const error = Error("Provider unavailable");
-        error.status = response.status;
-        throw error;
+      if (Number.isInteger(response.status) && response.status >= 100 && response.status <= 599)
+        status = response.status;
+      if (response.redirected || (response.url && response.url !== url))
+        throw new ProviderFailure("redirect", status);
+      if (!response.ok) throw new ProviderFailure("http", status);
+      if (Number(response.headers?.get("content-length")) > budget.remaining)
+        throw new ProviderFailure("size", status);
+      received?.(status);
+      if (!response.body?.getReader) {
+        decoding = true;
+        return await response.json();
       }
-      if (
-        response.redirected ||
-        (response.url && response.url !== url) ||
-        Number(response.headers?.get("content-length")) > budget.remaining
-      )
-        throw Error("Provider unavailable");
-      if (!response.body?.getReader) return await response.json();
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let json = "";
@@ -1118,15 +1131,63 @@
         const { value, done } = await reader.read();
         if (done) break;
         budget.remaining -= value.byteLength;
-        if (budget.remaining < 0 || controller.signal.aborted) throw Error("Provider unavailable");
+        if (budget.remaining < 0) throw new ProviderFailure("size", status);
+        if (controller.signal.aborted) throw new ProviderFailure("aborted", status);
         json += decoder.decode(value, { stream: true });
       }
+      decoding = true;
       return JSON.parse(json + decoder.decode());
+    } catch (error) {
+      if (controller.signal.aborted)
+        throw new ProviderFailure(signal.aborted ? "aborted" : "timeout", status);
+      if (error instanceof ProviderFailure) throw error;
+      throw new ProviderFailure(decoding ? "json" : "network", status);
     } finally {
       clearTimeout(timeout);
       signal.removeEventListener("abort", abort);
       controller.abort();
     }
+  }
+
+  // Only accept one explicit conversation envelope. Never walk arbitrary
+  // account state or infer identity from the path alone.
+  function scopedConversation(raw, id) {
+    const matches = [raw, raw?.conversation, raw?.data, raw?.data?.conversation].filter(
+      (v) => v && typeof v === "object" && (v.mapping || Array.isArray(v.messages))
+    );
+    if (matches.length > 1) throw new ProviderFailure("ambiguous");
+    const chat = matches[0] ?? raw;
+    const ids = [chat?.conversation_id, chat?.conversationId, chat?.id].filter((v) => v != null);
+    if (!ids.length || ids.some((v) => v !== id)) throw new ProviderFailure("identity");
+    for (const wrapper of [raw, raw?.data]) {
+      if (!wrapper || wrapper === chat) break;
+      if (
+        [wrapper.conversation_id, wrapper.conversationId, wrapper.id].some(
+          (v) => v != null && v !== id
+        )
+      )
+        throw new ProviderFailure("identity");
+    }
+    if (!matches.length) throw new ProviderFailure("shape");
+    return chat;
+  }
+
+  function parseConversation(chat, id, strategy, options, anonymous = false) {
+    let result;
+    try {
+      result = app.parseChatGPT(chat, id, strategy, anonymous);
+    } catch (error) {
+      const reason = ["shape", "identity", "ancestry", "duplicate", "size"].includes(error?.code)
+        ? error.code
+        : "shape";
+      options.onTrace?.({ step: "parse", outcome: "invalid", reason });
+      throw new ProviderFailure(reason);
+    }
+    const count = result.messages.length;
+    const outcome = !count ? "empty" : result.partial ? "partial" : "ok";
+    const reason = result.historyPartial ? "incomplete" : !result.branch ? "unverified" : undefined;
+    options.onTrace?.({ step: "parse", outcome, count, ...(reason ? { reason } : {}) });
+    return result;
   }
 
   // This is the site's undocumented, same-origin read path. No site token is
@@ -1135,88 +1196,169 @@
     const target = scope.location.href;
     const origin = "https://chatgpt.com";
     const id = scope.location.pathname.match(/^\/(?:g\/[^/]+\/)?c\/([\w-]{1,160})\/?$/)?.[1];
-    if (!id || scope.location.origin !== origin || typeof scope.fetch !== "function")
+    const trace = (step, outcome, status, reason, count) =>
+      options.onTrace?.({
+        step,
+        outcome,
+        ...(status ? { status } : {}),
+        ...(reason ? { reason } : {}),
+        ...(count != null ? { count } : {})
+      });
+    if (!id || scope.location.origin !== origin || typeof scope.fetch !== "function") {
+      trace(
+        "session",
+        "skipped",
+        undefined,
+        !id || scope.location.origin !== origin ? "route" : "unavailable"
+      );
       return { messages: [] };
+    }
     const deadline = Date.now() + 60_000;
     function guard() {
-      if (signal.aborted || scope.location.href !== target || Date.now() > deadline)
-        throw Error("Provider unavailable");
+      if (signal.aborted) throw new ProviderFailure("aborted");
+      if (scope.location.href !== target) throw new ProviderFailure("changed");
+      if (Date.now() > deadline) throw new ProviderFailure("timeout");
     }
-    guard();
-    const { accessToken } = await providerRequest(
-      scope,
-      origin + "/api/auth/session",
-      signal,
-      { accept: "application/json" },
-      { remaining: 256 * 1024 }
-    );
-    if (typeof accessToken !== "string" || !/^[\w.~/+=-]{1,32768}$/.test(accessToken))
-      throw Error("Provider unavailable");
-    const headers = { authorization: "Bearer " + accessToken, accept: "application/json" };
     const budget = { remaining: 64 * 1024 * 1024 };
-    const get = async (path) => {
-      guard();
-      const result = await providerRequest(scope, origin + path, signal, headers, budget);
-      guard();
-      const ids = [result?.conversation_id, result?.conversationId, result?.id].filter(
-        (v) => v != null
-      );
-      if (!ids.length || ids.some((v) => v !== id)) throw Error("Unexpected conversation");
-      return result;
+    let headers = { accept: "application/json" };
+    let pageStatus;
+    const get = async (step, path) => {
+      let status;
+      try {
+        guard();
+        const raw = await providerRequest(
+          scope,
+          origin + path,
+          signal,
+          headers,
+          step === "session" ? { remaining: 256 * 1024 } : budget,
+          (code) => {
+            status = code;
+          }
+        );
+        guard();
+        if (step === "session") {
+          const accessToken = raw?.accessToken;
+          if (typeof accessToken !== "string" || !/^[\w.~/+=-]{1,32768}$/.test(accessToken))
+            throw new ProviderFailure("missing-auth");
+          headers = { ...headers, authorization: "Bearer " + accessToken };
+          trace("session", "ok", status);
+          return;
+        }
+        const chat = scopedConversation(raw, id);
+        if (step === "pages") pageStatus = status;
+        else trace(step, "ok", status);
+        return chat;
+      } catch (error) {
+        const failure =
+          error instanceof ProviderFailure ? error : new ProviderFailure("unavailable");
+        const invalid = ["shape", "identity", "ambiguous", "json", "missing-auth"].includes(
+          failure.code
+        );
+        trace(step, invalid ? "invalid" : "failed", failure.status ?? status, failure.code);
+        throw failure;
+      }
     };
+    await get("session", "/api/auth/session");
     const pages = "/backend-api/conversations/" + id + "?num_turns=100";
     let chat;
+    let paged = false;
     try {
-      chat = await get("/backend-api/conversation/" + id);
+      chat = await get("detail", "/backend-api/conversation/" + id);
     } catch (error) {
-      if (error.status !== 404 && error.status !== 405) throw error;
-      chat = await get(pages);
+      // A rollout can retire the single-detail representation or return an
+      // ID-scoped envelope with neither mapping nor messages. Do not retry
+      // authorization, throttling, identity mismatches or network failures.
+      if (
+        !(error.code === "http" && [404, 405, 410].includes(error.status)) &&
+        error.code !== "shape"
+      )
+        throw error;
+      chat = await get("pages", pages);
+      paged = true;
+    }
+    if (chat.mapping && !paged) {
+      let result;
+      try {
+        result = parseConversation(chat, id, "chatgpt-api", options);
+      } catch (error) {
+        if (!["shape", "ancestry"].includes(error.code)) throw error;
+      }
+      if (result?.messages.length) return reconcileDocuments(scope, result, options);
+      // One independent representation for an unreadable or empty graph.
+      chat = await get("pages", pages);
+      paged = true;
     }
     if (!chat.mapping && Array.isArray(chat.messages) && chat.page_info?.has_previous_page) {
       const cursors = new Set();
-      const ids = new Set(chat.messages.map((m) => m.id));
-      if (ids.size !== chat.messages.length || ids.has(undefined)) throw Error("Ambiguous page");
+      const key = (entry) => entry?.message?.id ?? entry?.id;
+      const ids = new Set(chat.messages.map(key));
+      if (ids.size !== chat.messages.length || ids.has(undefined)) {
+        trace("pages", "invalid", pageStatus, "duplicate");
+        throw new ProviderFailure("duplicate");
+      }
       const batches = [chat.messages];
       options.onStage?.("older");
       let page = chat;
+      let reason;
       while (page.page_info?.has_previous_page === true) {
         const cursor = page.page_info.start_cursor;
         if (
           typeof cursor !== "string" ||
           !/^[\w.+/=:~-]{1,512}$/.test(cursor) ||
-          cursors.has(cursor) ||
-          batches.length >= 40 ||
-          ids.size >= 100_000
-        )
+          cursors.has(cursor)
+        ) {
+          reason = "cursor";
           break;
+        }
+        if (batches.length >= 40 || ids.size >= 100_000) {
+          reason = "limit";
+          break;
+        }
         cursors.add(cursor);
         options.onProgress?.({ messageCount: ids.size, status: "older" });
         let older;
         try {
-          older = await get(pages + "&before=" + encodeURIComponent(cursor));
+          older = await get("pages", pages + "&before=" + encodeURIComponent(cursor));
         } catch {
           guard();
+          reason = "incomplete";
           break;
         }
         if (
           !Array.isArray(older.messages) ||
           !older.messages.length ||
-          older.messages.some((m) => !m?.id) ||
-          (chat.current_node && older.current_node && older.current_node !== chat.current_node)
-        )
+          older.messages.some((m) => !key(m))
+        ) {
+          reason = "shape";
           break;
+        }
+        const previousLeaf = older.current_node ?? older.currentNode;
+        const leaf = chat.current_node ?? chat.currentNode;
+        if (leaf && previousLeaf && previousLeaf !== leaf) {
+          reason = "ancestry";
+          break;
+        }
         // A shared page boundary must be an ordered suffix and prefix.
         // Arbitrary intersections can signal a branch switch or cursor gap.
-        const boundary = older.messages.findIndex((m) => ids.has(m.id));
+        const boundary = older.messages.findIndex((m) => ids.has(key(m)));
         if (
           boundary !== -1 &&
-          older.messages.slice(boundary).some((m, i) => m.id !== batches.at(-1)[i]?.id)
-        )
+          older.messages.slice(boundary).some((m, i) => key(m) !== key(batches.at(-1)[i]))
+        ) {
+          reason = "overlap";
           break;
+        }
         const fresh = boundary === -1 ? older.messages : older.messages.slice(0, boundary);
-        if (new Set(fresh.map((m) => m.id)).size !== fresh.length) break;
-        if (!fresh.length || fresh.length + ids.size > 100_000) break;
-        for (const m of fresh) ids.add(m.id);
+        if (new Set(fresh.map(key)).size !== fresh.length) {
+          reason = "duplicate";
+          break;
+        }
+        if (!fresh.length || fresh.length + ids.size > 100_000) {
+          reason = "limit";
+          break;
+        }
+        for (const m of fresh) ids.add(key(m));
         batches.push(fresh);
         page = older;
       }
@@ -1225,82 +1367,329 @@
         ...chat.page_info,
         has_previous_page: page.page_info?.has_previous_page !== false
       };
-    }
+      if (chat.page_info.has_previous_page) reason ??= "incomplete";
+      trace("pages", reason ? "partial" : "ok", pageStatus, reason, batches.length);
+    } else if (paged) trace("pages", "ok", pageStatus, undefined, 1);
     guard();
-    return reconcileDocuments(scope, app.parseChatGPT(chat, id, "chatgpt-api"));
+    return reconcileDocuments(scope, parseConversation(chat, id, "chatgpt-api", options), options);
+  }
+
+  const idSelector =
+    "[data-message-id],[data-content-search-message-ids],[data-chatgpt-search-message-ids]";
+  function directIds(node) {
+    const ids = new Set();
+    for (const key of [
+      "data-message-id",
+      "data-content-search-message-ids",
+      "data-chatgpt-search-message-ids"
+    ]) {
+      const value = node.getAttribute(key)?.trim();
+      if (!value) continue;
+      if (value.length > 4096) return [];
+      let parts;
+      if (value.startsWith("[")) {
+        try {
+          parts = JSON.parse(value);
+        } catch {
+          return [];
+        }
+      } else parts = value.split(/[,\s]+/);
+      if (!Array.isArray(parts) || !parts.length || parts.length > 64) return [];
+      for (const token of parts) {
+        if (typeof token !== "string" || !/^[\w-]{1,160}$/.test(token)) return [];
+        ids.add(token);
+      }
+    }
+    return Array.from(ids);
+  }
+
+  // Grouped IDs can help validate a visible order. They are never authority
+  // to choose which member owns an editor or a citation.
+  function turnIds(node) {
+    if (!node) return [];
+    if (node.matches(idSelector)) return directIds(node);
+    const ids = new Set();
+    for (const child of node.querySelectorAll(idSelector)) {
+      if (app.utils.isExcluded(child)) continue;
+      const childIds = directIds(child);
+      if (!childIds.length) return [];
+      for (const id of childIds) ids.add(id);
+      if (ids.size > 64) return [];
+    }
+    return Array.from(ids);
+  }
+  function turnId(node) {
+    const ids = turnIds(node);
+    return ids.length === 1 ? ids[0] : undefined;
+  }
+
+  // The parser tracks missing text ranges in UTF-16. Apply simultaneous
+  // replacements in source order so a longer editor cannot shift a later
+  // code fence, revision or other document into the wrong span.
+  function patchWriting(row, slots, rendered, visible, limit) {
+    const missing = slots.filter((slot) => !slot.available);
+    if (!missing.length || !rendered.length) return;
+    const replacements = new Map();
+    const byId = new Map();
+    for (const block of rendered) {
+      if (block.blockId) byId.set(block.blockId, byId.has(block.blockId) ? null : block);
+    }
+    const ids = new Set(slots.map((slot) => slot.id));
+    let length = row.content.length;
+    for (const slot of missing) {
+      const singleton = slots.length === 1 && rendered.length === 1;
+      const block =
+        singleton && (!slot.id || !rendered[0].blockId)
+          ? rendered[0]
+          : slot.id && ids.size === slots.length
+            ? byId.get(slot.id)
+            : undefined;
+      if (!block) continue;
+      const body = visible.slice(block.start, block.end);
+      if (!body.trim()) continue;
+      length += body.length - (slot.end - slot.start);
+      if (length > limit) throw new ProviderFailure("size");
+      replacements.set(slot, body);
+    }
+    if (!replacements.size) return;
+    let delta = 0,
+      previous = 0;
+    const chunks = [];
+    const ranges = [...slots, ...(row.rich || [])].sort((a, b) => a.start - b.start);
+    const added = [];
+    for (const range of ranges) {
+      const text = replacements.get(range);
+      const start = range.start + delta;
+      if (text === undefined) {
+        range.start = start;
+        range.end += delta;
+        continue;
+      }
+      chunks.push(row.content.slice(previous, range.start), text);
+      previous = range.end;
+      const end = start + text.length;
+      delta = end - previous;
+      range.start = start;
+      range.end = end;
+      range.available = true;
+      added.push({ kind: "writing", start, end });
+    }
+    chunks.push(row.content.slice(previous));
+    row.content = chunks.join("");
+    (row.rich ??= []).push(...added);
+    if (!row.unmatchedWriting && slots.every((slot) => slot.available))
+      row.omissions = row.omissions?.filter((code) => code !== "writing");
+  }
+
+  function addCitations(row, links, limit) {
+    const seen = new Set();
+    for (const { target, title } of links || []) {
+      if (seen.has(target) || row.content.includes(target)) continue;
+      seen.add(target);
+      // The DOM reader already rejected credentials and dropped query fields.
+      // Keep the label on a single line and do not visit the target.
+      const label =
+        title
+          .slice(0, 160)
+          .replace(/[[\]\\<>\r\n]/g, " ")
+          .trim() || "Source";
+      const suffix = "\n\n[" + label + "](" + target + ")";
+      if (row.content.length + suffix.length > limit) throw new ProviderFailure("size");
+      row.content += suffix;
+    }
+  }
+
+  const documentKinds = new Set(["writing", "document", "artifact", "canvas"]);
+  function mergeDocuments(row, host, adapter, limit) {
+    const details = {};
+    const visible = app.utils.getCleanText(host, adapter, details);
+    const rendered = details.rich?.filter((item) => documentKinds.has(item.kind)) || [];
+    if (rendered.length > 4096 || details.attachments?.length > 512)
+      throw new ProviderFailure("size");
+    const slots = row.writingSlots || [];
+    const writing = rendered.filter((item) => item.kind === "writing");
+    patchWriting(row, slots, writing, visible, limit);
+    const provided = row.rich?.filter((item) => documentKinds.has(item.kind)) || [];
+    // Prefer a saved revision over its rendered draft. Explicit slots locate
+    // missing documents. A kind or array position alone cannot distinguish
+    // multiple edits in one reply.
+    const unmatched = provided.slice();
+    let searchAt = 0;
+    for (const { kind, start, end } of rendered) {
+      if (kind === "writing" && slots.length) continue;
+      const body = visible.slice(start, end);
+      if (!body) continue;
+      const match = unmatched.findIndex((item) => item.kind === kind);
+      if (match >= 0) {
+        searchAt = unmatched.splice(match, 1)[0].end;
+        continue;
+      }
+      const index = row.content.indexOf(body, searchAt);
+      if (index !== -1) {
+        if (!row.rich?.some((entry) => entry.start < index + body.length && entry.end > index))
+          (row.rich ??= []).push({ kind, start: index, end: index + body.length });
+        searchAt = index + body.length;
+        continue;
+      }
+      const offset = row.content.length + 2;
+      if (offset + body.length > limit) throw new ProviderFailure("size");
+      row.content += "\n\n" + body;
+      (row.rich ??= []).push({ kind, start: offset, end: row.content.length });
+      searchAt = row.content.length;
+    }
+    const omit = (code) => {
+      if (!row.omissions?.includes(code)) (row.omissions ??= []).push(code);
+    };
+    if (
+      slots.length &&
+      (writing.length > slots.length ||
+        (slots.every((slot) => slot.id) &&
+          writing.some(
+            (block) => block.blockId && !slots.some((slot) => slot.id === block.blockId)
+          )))
+    )
+      omit("writing");
+    row.rich?.sort((l, r) => l.start - r.start);
+    for (const file of details.attachments || []) {
+      if (!row.attachments?.some((other) => other.name === file.name))
+        (row.attachments ??= []).push(file);
+    }
+    if (row.rich?.length > 4096 || row.attachments?.length > 512) throw new ProviderFailure("size");
+    for (const code of details.omissions || []) {
+      if (provided.some((item) => item.kind === code)) continue;
+      omit(code);
+    }
+    addCitations(row, details.citations, limit);
+  }
+
+  // A detached editor, grouped turn or stale branch can have no trustworthy
+  // owner. Report an omission on the capture instead of a guessed message.
+  // An exact saved block ID can independently establish that its text exists.
+  function unassignedWriting(scope, result, attributed) {
+    const { writingSelector, writingBody, isExcluded } = app.utils;
+    const rendered = scope.document.querySelectorAll(writingSelector);
+    if (!rendered.length) return false;
+    const saved = new Set();
+    for (const row of result.messages)
+      for (const slot of row.writingSlots || []) if (slot.id && slot.available) saved.add(slot.id);
+    for (const surface of rendered) {
+      if (surface.parentElement?.closest(writingSelector)) continue;
+      if (isExcluded(surface, undefined, surface.matches(writingBody))) continue;
+      let owner = surface;
+      while (owner && !attributed.has(owner)) owner = owner.parentElement;
+      if (owner) continue;
+      const id =
+        surface.getAttribute("data-writing-block-id") || surface.getAttribute("data-writing-block");
+      if (!id || !saved.has(id)) return true;
+    }
+    return false;
   }
 
   // Resolve only message-scoped documents, never another draft or a global editor.
-  function reconcileDocuments(scope, result) {
+  function reconcileDocuments(scope, result, options = {}) {
     if (!result.messages.length || !app.utils.hasRichContent) return result;
     const adapter = app.platforms.findAdapter("chatgpt.com");
-    const selector =
-      "[data-message-id],[data-content-search-message-ids],[data-chatgpt-search-message-ids]";
-    const turns = scope.document.querySelectorAll(selector);
-    if (!turns.length) return result;
-    const indexed = new Map(result.messages.filter((m) => m.id).map((m) => [m.id, m]));
-    const handled = new Set();
+    const turns = app.utils.hasRichContent(scope.document)
+      ? scope.document.querySelectorAll(idSelector)
+      : [];
+    const indexed = new Map();
+    if (turns.length) for (const row of result.messages) if (row.id) indexed.set(row.id, row);
+    const owners = new Map();
+    const attributed = new WeakSet();
+    let reason;
+    for (const node of turns) {
+      if (app.utils.isExcluded(node)) continue;
+      const wrapper = node.closest(
+        "[data-turn=assistant],[data-turn=user],[data-content-search-unit-key$=':assistant'],[data-chatgpt-search-unit-key$=':assistant'],[data-testid^='conversation-turn-']"
+      );
+      const host = wrapper && wrapper.querySelectorAll(idSelector).length === 1 ? wrapper : node;
+      if (!app.utils.hasRichContent(host)) continue;
+      const id = turnId(node);
+      const row = indexed.get(id);
+      if (!row) {
+        reason = id ? "unmatched" : "ambiguous";
+        continue;
+      }
+      const speaker =
+        node.closest(adapter.turnSelector) ?? host.querySelector(adapter.turnSelector);
+      const role =
+        row.author === "You" ? "user" : row.author === "ChatGPT" ? "assistant" : undefined;
+      if (!role || !speaker?.matches(adapter.roles[role])) {
+        reason = "role";
+        continue;
+      }
+      const opposite = adapter.roles[role === "user" ? "assistant" : "user"];
+      if (
+        (host.matches(idSelector) && turnId(host) !== id) ||
+        host.matches(opposite) ||
+        host.querySelector(opposite) ||
+        Array.from(host.querySelectorAll(idSelector)).some((child) => turnId(child) !== id)
+      ) {
+        reason = "ambiguous";
+        continue;
+      }
+      const existing = owners.get(id);
+      if (existing === null || existing?.contains(host)) continue;
+      if (existing && !host.contains(existing)) {
+        owners.set(id, null);
+        reason = "ambiguous";
+        continue;
+      }
+      owners.set(id, host);
+    }
+    let count = 0;
     let remaining =
       64 * 1024 * 1024 - result.messages.reduce((sum, row) => sum + row.content.length, 0);
-    for (const node of turns) {
-      const id =
-        node.dataset.messageId ||
-        node.dataset.contentSearchMessageIds ||
-        node.dataset.chatgptSearchMessageIds;
+    for (const [id, host] of owners) {
+      if (!host) continue;
       const row = indexed.get(id);
-      if (!row || handled.has(id) || app.utils.isExcluded(node)) continue;
-      const wrapper = node.closest("[data-turn=assistant],[data-turn=user]");
-      const host = wrapper && wrapper.querySelectorAll(selector).length === 1 ? wrapper : node;
-      if (!app.utils.hasRichContent(host)) continue;
-      handled.add(id);
-      const details = {};
-      const visible = app.utils.getCleanText(host, adapter, details);
-      const documents = new Set(["writing", "document", "artifact", "canvas"]);
-      const rendered = details.rich?.filter((item) => documents.has(item.kind)) || [];
-      const provided = row.rich?.filter((item) => documents.has(item.kind)) || [];
-      if (rendered.length > 4096 || details.attachments?.length > 512)
-        throw Error("Document too large");
-      // Match each occurrence once. A second identical document can be genuine.
-      // Prefer the provider's saved edit to a DOM copy of its previous draft.
-      const unmatched = provided.slice();
-      let searchAt = 0;
-      for (const { kind, start, end } of rendered) {
-        const body = visible.slice(start, end);
-        if (!body) continue;
-        const match = unmatched.findIndex((item) => item.kind === kind);
-        if (match >= 0) {
-          searchAt = unmatched.splice(match, 1)[0].end;
-          continue;
-        }
-        const index = row.content.indexOf(body, searchAt);
-        if (index !== -1) {
-          if (!row.rich?.some((entry) => entry.start < index + body.length && entry.end > index)) {
-            (row.rich ??= []).push({ kind, start: index, end: index + body.length });
-          }
-          searchAt = index + body.length;
-          continue;
-        }
-        const offset = row.content.length + 2;
-        remaining -= 2 + body.length;
-        if (offset + body.length > 8 * 1024 * 1024 || remaining < 0)
-          throw Error("Document too large");
-        row.content += "\n\n" + body;
-        (row.rich ??= []).push({ kind, start: offset, end: row.content.length });
-        searchAt = row.content.length;
+      const draft = {
+        ...row,
+        unmatchedWriting: row.unmatchedWriting,
+        writingSlots: row.writingSlots?.map((entry) => ({ ...entry })),
+        rich: row.rich?.map((entry) => ({ ...entry })),
+        attachments: row.attachments?.slice(),
+        omissions: row.omissions?.slice()
+      };
+      try {
+        mergeDocuments(
+          draft,
+          host,
+          adapter,
+          Math.min(8 * 1024 * 1024, remaining + row.content.length)
+        );
+      } catch (error) {
+        reason = error instanceof ProviderFailure ? error.code : "unavailable";
+        if (!row.omissions?.includes("document")) (row.omissions ??= []).push("document");
+        continue;
       }
-      row.rich?.sort((l, r) => l.start - r.start);
-      for (const file of details.attachments || []) {
-        if (!row.attachments?.some((other) => other.name === file.name))
-          (row.attachments ??= []).push(file);
+      remaining -= draft.content.length - row.content.length;
+      row.content = draft.content;
+      for (const field of ["rich", "attachments", "omissions"]) {
+        if (draft[field]?.length) row[field] = draft[field];
+        else delete row[field];
       }
-      if (row.rich?.length > 4096 || row.attachments?.length > 512)
-        throw Error("Document too large");
-      for (const code of details.omissions || []) {
-        if (provided.some((item) => item.kind === code)) continue;
-        if (!row.omissions?.includes(code)) (row.omissions ??= []).push(code);
-        result.partial = true;
-      }
+      if (row.writingSlots)
+        row.writingSlots.splice(0, row.writingSlots.length, ...draft.writingSlots);
+      if (row.rich?.some((block) => block.kind === "writing") || row.omissions?.includes("writing"))
+        attributed.add(host);
+      count++;
     }
+    result.unassignedWriting = unassignedWriting(scope, result, attributed);
+    if (result.unassignedWriting) reason ??= "no-id";
+    const missing =
+      result.unassignedWriting || result.messages.some((row) => row.omissions?.includes("writing"));
+    result.partial = Boolean(
+      result.unassignedWriting ||
+      result.historyPartial ||
+      result.messages.some((row) => row.omissions?.length)
+    );
+    options.onTrace?.({
+      step: "documents",
+      outcome: missing || reason ? "partial" : count ? "ok" : "skipped",
+      count,
+      ...(reason || missing ? { reason: reason ?? "missing-writing" } : {})
+    });
     return result;
   }
 
@@ -1549,7 +1938,7 @@
     return result.reverse();
   }
 
-  function extractChatGptStateMessages(globalObject) {
+  function extractChatGptStateMessages(globalObject, options) {
     const { collectStatePayloads } = app.utils;
     const chatId = globalObject.location.pathname.match(
       /^\/(?:g\/[^/]+\/)?(?:c|share)\/([\w-]{1,160})\/?$/
@@ -1573,7 +1962,8 @@
     if (candidates.length !== 1) return { messages: [] };
     return reconcileDocuments(
       globalObject,
-      app.parseChatGPT(candidates[0], chatId, "chatgpt-state", true)
+      parseConversation(candidates[0], chatId, "chatgpt-state", options, true),
+      options
     );
   }
 
@@ -1715,5 +2105,5 @@
     );
   }
 
-  app.platforms = { adapters, findAdapter };
+  app.platforms = { adapters, findAdapter, turnIds, turnId, reconcileDocuments };
 })(window);

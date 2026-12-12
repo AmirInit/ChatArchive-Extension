@@ -183,16 +183,32 @@
       else author = adapter.inferAuthor(node, roleNode, content);
       if (!author || author.length > 30) author = inferAlternatingAuthor(messages.length, adapter);
       const message = { author, content, strategy: strategy.id, ...details };
+      // Without a marked editor this may also be a literal reply. Keep the
+      // original text while warning that it could be a collapsed document.
+      if (
+        adapter.id === "chatgpt" &&
+        author === adapter.assistantLabel &&
+        /^writing$/i.test(content.trim()) &&
+        !message.rich?.some((block) => block.kind === "writing") &&
+        !message.omissions?.includes("writing")
+      )
+        (message.omissions ??= []).push("writing");
       const id =
-        body.getAttribute("data-message-id") ||
-        node.getAttribute("data-message-id") ||
-        body.getAttribute("data-content-search-message-ids") ||
-        body.getAttribute("data-chatgpt-search-message-ids");
+        adapter.id === "chatgpt" && app.platforms.turnId
+          ? app.platforms.turnId(node)
+          : body.getAttribute("data-message-id") ||
+            node.getAttribute("data-message-id") ||
+            body.getAttribute("data-content-search-message-ids") ||
+            body.getAttribute("data-chatgpt-search-message-ids");
       if (id && /^[\w-]{1,160}$/.test(id)) message.id = id;
       const parentId =
         body.getAttribute("data-parent-message-id") || node.getAttribute("data-parent-message-id");
       if (parentId && /^[\w-]{1,160}$/.test(parentId)) message.parentId = parentId;
-      const model = body.getAttribute("data-message-model-slug") || node.getAttribute("data-model");
+      const model =
+        body.getAttribute("data-message-model-slug") ||
+        body.getAttribute("data-model-slug") ||
+        node.getAttribute("data-message-model-slug") ||
+        node.getAttribute("data-model");
       if (author === adapter.assistantLabel && model && /^[\w./:+-]{1,160}$/.test(model))
         message.model = model;
       const stamp = app.timestamp(
@@ -304,7 +320,17 @@
           shared = true;
           if (entry.message.author !== message.author || entry.message.content !== message.content)
             ambiguous = true;
-          entry.message = message;
+          // A virtualizer may unmount an editor while leaving its header
+          // behind. Do not lose a body already read from the same message.
+          if (
+            message.id &&
+            message.author === prior.author &&
+            missingWriting(message) &&
+            !missingWriting(prior) &&
+            prior.rich?.some((block) => block.kind === "writing")
+          ) {
+            units += prior.content.length - message.content.length;
+          } else entry.message = message;
           entry.anchor = anchor;
         } else {
           const prev = next ? next.prev : tail;
@@ -392,6 +418,20 @@
     return { settle, revision: () => revision, close: () => observer.disconnect() };
   }
 
+  const missingWriting = (row) => row.omissions?.includes("writing");
+  function documentWait(signal) {
+    return new Promise((resolve) => {
+      if (signal.aborted) return resolve();
+      const timer = window.setTimeout(done, 600);
+      function done() {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        resolve();
+      }
+      signal.addEventListener("abort", done, { once: true });
+    });
+  }
+
   async function captureWhileScrolling(
     root,
     adapter,
@@ -445,7 +485,10 @@
       await watch.settle(quiet, Math.max(500, quiet * 2));
       if (!interrupted() && loading()) await watch.settle(1800, 4500);
     };
-    async function read() {
+    // At most three affected windows. Shadow-root editor hydration does
+    // not necessarily trigger a mutation on its host, so re-read once.
+    let pendingWindows = 0;
+    async function read(retry = false) {
       const iterator = readWindow(root, adapter, adapter.strategies, limit, mounts);
       let next = iterator.next();
       while (!next.done) {
@@ -459,6 +502,42 @@
         next = iterator.next();
       }
       batch = next.value;
+      if (
+        !retry &&
+        !mountedOnly &&
+        !interrupted() &&
+        adapter.id === "chatgpt" &&
+        pendingWindows < 3 &&
+        batch.messages.some(missingWriting)
+      ) {
+        pendingWindows++;
+        const previous = batch;
+        await documentWait(control.controller.signal);
+        if (initialUrl !== globalScope.location.href) throw Error("Source changed.");
+        if (!interrupted()) {
+          // A virtualizer can move during hydration. Keep the prior window
+          // when IDs disappear and never infer ownership from position.
+          const refreshed = await read(true);
+          const ids = new Set(refreshed.messages.map((m) => m.id).filter(Boolean));
+          if (
+            previous.messages.some((m) => m.id && !ids.has(m.id)) ||
+            refreshed.messages.length < previous.messages.length
+          ) {
+            partial = true;
+            history?.merge(previous);
+            batch =
+              !history && previous.messages.length > refreshed.messages.length
+                ? previous
+                : refreshed;
+          } else batch = refreshed;
+          options.onTrace?.({
+            step: "render",
+            outcome: batch.messages.some(missingWriting) ? "partial" : "ok",
+            count: batch.messages.filter(missingWriting).length
+          });
+        }
+      }
+      if (retry) return batch;
       if (batch.strategyId !== "none") strategyId = batch.strategyId;
       if (batch.inconsistentSize || (batch.expected && expected && expected !== batch.expected)) {
         inconsistentSize = true;
@@ -582,7 +661,7 @@
   // Match a candidate to visible turns before trusting it. A known message
   // ID survives renderer changes and collapsed writing surfaces. A conflicting
   // ordinal or explicit count independently invalidates complete coverage.
-  function compareMountedState(root, adapter, candidate) {
+  function compareMountedState(root, adapter, candidate, reject) {
     const mounted = queryAll(root, adapter.turnSelector).filter(
       (node) => !isExcluded(node) && !node.parentElement?.closest(adapter.turnSelector)
     );
@@ -625,51 +704,128 @@
         candidate.tail ||= aria > candidate.messages.length || last > candidate.messages.length;
         candidate.expected = expected;
       }
-      const id =
-        node.getAttribute("data-message-id") ||
-        node.getAttribute("data-content-search-message-ids") ||
-        node.getAttribute("data-chatgpt-search-message-ids") ||
-        eligibleChild(node, "[data-message-id]")?.getAttribute("data-message-id");
-      if (id && /^[\w-]{1,160}$/.test(id) && ids.size) {
-        const index = ids.get(id);
-        if (index === undefined || index < previous) return false;
-        if (index !== previous && ++visible > candidate.messages.length) return false;
-        previous = index;
+      const markers =
+        adapter.id === "chatgpt"
+          ? app.platforms.turnIds(node)
+          : [
+              node.getAttribute("data-message-id") ||
+                eligibleChild(node, "[data-message-id]")?.getAttribute("data-message-id")
+            ].filter(Boolean);
+      // Project shells can encode an array of IDs and can include hidden
+      // tool nodes. Use the ordered visible intersection for validation only.
+      if (markers.length && ids.size) {
+        const indexes = markers.flatMap((key) => (ids.has(key) ? [ids.get(key)] : []));
+        if (!indexes.length) return reject("message-id");
+        for (const index of indexes) {
+          if (index < previous) return reject("order");
+          const author = candidate.messages[index].author;
+          if (
+            adapter.id === "chatgpt" &&
+            ((node.matches(adapter.roles.user) && author === adapter.assistantLabel) ||
+              (node.matches(adapter.roles.assistant) && author === adapter.userLabel))
+          )
+            return reject("role");
+          if (index !== previous && ++visible > candidate.messages.length) return reject("count");
+          previous = index;
+        }
         continue;
       }
       if (!node.textContent?.trim()) continue;
-      if (++visible > candidate.messages.length) return false;
+      if (++visible > candidate.messages.length) return reject("count");
       if (node !== mounted[0] && node !== mounted.at(-1)) continue;
       const content = simplify(getCleanText(node, adapter));
       if (!content) continue;
       const author = node.matches(adapter.roles.user) ? adapter.userLabel : adapter.assistantLabel;
       if (!candidate.messages.some((m) => m.author === author && simplify(m.content) === content))
-        return false;
+        return reject("endpoint");
     }
     if (inconsistent && candidate.historyPartial) candidate.expected = undefined;
     return visible === candidate.messages.length ? "same-window" : "longer";
   }
 
-  // A larger DOM recovery can use metadata from the same API message without
-  // inventing model or date values for the historical turns that API omitted.
-  function enrichRecoveredDOM(dom, candidate) {
-    for (const key of ["createdAt", "modifiedAt", "language"])
-      if (candidate[key]) dom[key] = candidate[key];
-    const byId = new Map(candidate.messages.filter((row) => row.id).map((row) => [row.id, row]));
+  // The chosen transcript owns the order and speakers. A candidate rejected
+  // as a whole may still contain useful documents for an exact, unique ID.
+  function enrichRecoveredDOM(dom, candidate, origin, trace, rejected = false) {
+    const byId = new Map();
+    const seen = new Set(),
+      duplicates = new Set();
+    for (const row of candidate.messages) {
+      if (row.id) byId.set(row.id, byId.has(row.id) ? null : row);
+    }
+    for (const row of dom.messages) {
+      if (row.id && seen.has(row.id)) duplicates.add(row.id);
+      if (row.id) seen.add(row.id);
+    }
+    let matches = 0;
     for (const row of dom.messages) {
       const known = byId.get(row.id);
-      if (!known || row.author !== known.author) continue;
+      if (!known || duplicates.has(row.id) || row.author !== known.author) continue;
+      matches++;
       for (const field of ["timestamp", "model", "modelName", "parentId"])
         if (known[field]) row[field] = known[field];
-      if (known.rich?.length && !row.rich?.length && known.content.includes(row.content)) {
-        row.content = known.content;
-        row.rich = known.rich;
+      if (known.timestamp || known.model || known.modelName) row.metadataSource = origin;
+      const documents = known.rich?.filter((item) => item.kind === "writing") ?? [];
+      const needed =
+        missingWriting(row) &&
+        documents.length &&
+        !missingWriting(known) &&
+        !row.rich?.some((item) => item.kind === "writing");
+      if (
+        needed ||
+        (known.rich?.length && !row.rich?.length && known.content.includes(row.content))
+      ) {
+        // Only replace the entire body if it is a placeholder or the
+        // provider includes all the existing non-header text.
+        const prose = row.content
+          .split("\n")
+          .filter((line) => !/^\s*(?:writing|\[writing block unavailable\])\s*$/i.test(line))
+          .join("\n")
+          .trim();
+        if (!prose || known.content.includes(prose)) {
+          row.content = known.content;
+          row.rich = known.rich;
+          if (needed) row.omissions = row.omissions.filter((kind) => kind !== "writing");
+        } else if (needed) {
+          // Preserve both sources when prose differs. Leave the warning in
+          // place because the exact position of each document is unknown.
+          for (const block of documents) {
+            const text = known.content.slice(block.start, block.end);
+            const start = row.content.length + 2;
+            if (start + text.length > 8 * 1024 * 1024)
+              throw new RangeError("Capture exceeds size limit.");
+            row.content += "\n\n" + text;
+            (row.rich ??= []).push({ kind: "writing", start, end: row.content.length });
+          }
+        }
       }
       if (known.attachments && !row.attachments) row.attachments = known.attachments;
-      if (known.omissions)
+      // A recovered document does not resolve other missing blocks in this turn.
+      if (known.omissions?.length)
         row.omissions = Array.from(new Set([...(row.omissions || []), ...known.omissions]));
     }
-    if (!dom.expected && candidate.expected >= dom.messages.length)
+    if (!rejected || matches) {
+      if (candidate.unassignedWriting) dom.unassignedWriting = true;
+      for (const key of [
+        "createdAt",
+        "modifiedAt",
+        "language",
+        "model",
+        "modelName",
+        "projectName"
+      ]) {
+        if (candidate[key]) {
+          dom[key] = candidate[key];
+          dom.metadataSource = origin;
+        }
+      }
+    }
+    trace(
+      "enrichment",
+      matches ? "ok" : "skipped",
+      matches ? "matched-ids" : "no-matches",
+      matches
+    );
+    if (!rejected && !dom.expected && candidate.expected >= dom.messages.length)
       dom.expected = candidate.expected;
     if (dom.expected > dom.messages.length) dom.historyPartial = true;
   }
@@ -692,7 +848,11 @@
         count
       });
     };
+    const trace = (step, outcome, reason, count) =>
+      options.onTrace?.({ step, outcome, reason, count });
+    if (mode !== "auto") trace("api", "skipped", mode === "dom" ? "page-only" : "mounted-only");
     let result;
+    let supplemental;
     let source = "dom";
     let recover = true;
     options.onStage?.("history");
@@ -706,16 +866,36 @@
       if (
         !adapter[method] ||
         (kind === "api" && (options.skipApi === true || typeof globalScope.fetch !== "function"))
-      )
+      ) {
+        if (kind === "api")
+          trace(
+            "api",
+            "skipped",
+            !adapter[method] ? "unsupported" : options.skipApi ? "already-attempted" : "no-fetch"
+          );
         continue;
+      }
       try {
         const candidate = await adapter[method](globalScope, control.controller.signal, options);
         const checkTurns = kind === "state" || (kind === "api" && adapter.id === "chatgpt");
+        let mismatch;
         const match =
           checkTurns && candidate.messages.length
-            ? compareMountedState(root, adapter, candidate)
+            ? compareMountedState(root, adapter, candidate, (reason) => {
+                mismatch = reason;
+                return false;
+              })
             : "unchecked";
         if (!match) {
+          trace(kind, "rejected", mismatch, candidate.messages.length);
+          // A different leaf invalidates the branch. Keep already scoped
+          // rows only for exact ID + speaker enrichment of the fallback.
+          if (
+            adapter.id === "chatgpt" &&
+            kind === "api" &&
+            ["message-id", "endpoint", "count"].includes(mismatch)
+          )
+            supplemental = candidate;
           attempt(kind, 0, true);
           continue;
         }
@@ -723,11 +903,27 @@
           candidate.messages = candidate.messages.filter((m) => m.author !== adapter.userLabel);
         }
         attempt(kind, candidate.messages.length);
-        if (!candidate.messages.length) continue;
+        if (!candidate.messages.length) {
+          trace(kind, "empty", undefined, 0);
+          continue;
+        }
         candidate.historyPartial ??= Boolean(
           candidate.partial && !candidate.messages.some((m) => m.omissions?.length)
         );
         const strong = Boolean(candidate.branch && !candidate.historyPartial);
+        const slice = kind === "state" && match === "same-window" && adapter.id === "chatgpt";
+        trace(
+          kind,
+          strong && !slice ? "accepted" : "partial",
+          slice
+            ? "mounted-slice"
+            : candidate.historyPartial
+              ? "incomplete"
+              : !strong
+                ? "unverified"
+                : undefined,
+          candidate.messages.length
+        );
         if (
           !result ||
           candidate.messages.length > result.messages.length ||
@@ -739,7 +935,7 @@
           source = kind;
           // A local state dictionary may only describe mounted rows even
           // when its first parent is null. Check for older pages explicitly.
-          if (kind === "state" && match === "same-window" && adapter.id === "chatgpt") {
+          if (slice) {
             result.startVerified = false;
             result.branch = false;
             if (!result.historyPartial) result.expected = undefined;
@@ -747,7 +943,33 @@
           } else recover = Boolean(candidate.historyPartial || (!strong && checkTurns));
         }
         if (!recover) break;
-      } catch {
+      } catch (error) {
+        const code = error?.code;
+        trace(
+          kind,
+          "failed",
+          [
+            "identity",
+            "shape",
+            "ancestry",
+            "duplicate",
+            "size",
+            "aborted",
+            "timeout",
+            "http",
+            "json",
+            "network",
+            "missing-auth",
+            "changed",
+            "redirect",
+            "ambiguous",
+            "cursor",
+            "overlap",
+            "limit"
+          ].includes(code)
+            ? code
+            : "unavailable"
+        );
         diagnostics[kind + "Error"] = "unavailable";
         attempt(kind, 0, true);
       }
@@ -756,8 +978,19 @@
     if (!result || (recover && !control.stopRequested)) {
       const dom = await captureWhileScrolling(root, adapter, control, options);
       attempt("dom", dom.messages.length);
+      trace(
+        "dom",
+        dom.messages.length ? "ok" : "empty",
+        !result
+          ? "no-candidate"
+          : dom.messages.length > result.messages.length
+            ? "more-history"
+            : "stronger-candidate",
+        dom.messages.length
+      );
       if (!result || dom.messages.length > result.messages.length) {
-        if (result) enrichRecoveredDOM(dom, result);
+        if (result) enrichRecoveredDOM(dom, result, source, trace);
+        else if (supplemental) enrichRecoveredDOM(dom, supplemental, "api", trace, true);
         result = dom;
         source = "dom";
       } else if (
@@ -771,6 +1004,24 @@
         result.branch = false;
       }
     } else options.onStage?.("rich");
+    if (
+      source !== "dom" &&
+      adapter.id === "chatgpt" &&
+      !control.stopRequested &&
+      (result.unassignedWriting || result.messages.some(missingWriting)) &&
+      app.platforms.reconcileDocuments
+    ) {
+      await documentWait(control.controller.signal);
+      if (globalScope.location.href === href && !control.controller.signal.aborted) {
+        app.platforms.reconcileDocuments(globalScope, result, options);
+        trace(
+          "render",
+          result.unassignedWriting || result.messages.some(missingWriting) ? "partial" : "ok",
+          undefined,
+          result.messages.filter(missingWriting).length
+        );
+      }
+    }
     if (href !== globalScope.location.href) throw Error("Source changed.");
     options.onStage?.("metadata");
     const limit = options.messageLimit || 0;
@@ -787,8 +1038,18 @@
       )
     )
       result.historyPartial = true;
-    if (result.historyPartial || result.messages.some((row) => row.omissions?.length))
+    if (
+      result.unassignedWriting ||
+      result.historyPartial ||
+      result.messages.some((row) => row.omissions?.length)
+    )
       result.partial = true;
+    trace(
+      "selection",
+      result.messages.length ? "selected" : "empty",
+      source,
+      result.messages.length
+    );
     return {
       ...result,
       diagnostics,
