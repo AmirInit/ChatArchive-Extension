@@ -104,6 +104,10 @@
         },
         "redacted": {
           "type": "boolean"
+        },
+        "omittedToolOutputs": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     },
@@ -337,6 +341,10 @@
               "file",
               "page"
             ]
+          },
+          "interactiveMarkdown": {
+            "type": "string",
+            "maxLength": 524288
           }
         }
       },

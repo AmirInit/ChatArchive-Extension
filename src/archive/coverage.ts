@@ -106,7 +106,11 @@ export function coverage(data: Capture, rows: readonly CaptureMessage[] = data.m
     capturedCount: data.messages.length,
     alternateBranches: data.alternateBranches ?? null,
     fidelity: omissions.size ? "omissions" : "unverified",
-    richCoverage: omissions.size ? "omissions" : richBlocks ? "captured" : "unknown",
+    richCoverage: [...omissions].some((k) => !["image", "attachment", "citation"].includes(k))
+      ? "omissions"
+      : richBlocks
+        ? "captured"
+        : "unknown",
     richBlocks,
     writingBlocks,
     missingWritingTurns,

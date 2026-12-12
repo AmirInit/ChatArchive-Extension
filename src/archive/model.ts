@@ -3,7 +3,8 @@ import { getPlatformById } from "../core/platforms.ts";
 import type { Segment } from "../content/fields.ts";
 import type { Capture, CaptureMessage } from "../content/capture.ts";
 import { inferRole } from "../core/conversation.ts";
-import { cleanLinks, redact } from "./safety.ts";
+import { readableMarkdown } from "./interactive.ts";
+import { cleanLinks, redact, hasSensitive } from "./safety.ts";
 
 export type Format = "both" | "md" | "json";
 export interface Choices {
@@ -14,6 +15,7 @@ export interface Choices {
   project?: string;
   notes?: string;
   redact?: boolean;
+  includeTools?: boolean;
 }
 export async function sha256(value: string) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
@@ -50,15 +52,46 @@ export async function normalize(data: Capture, options: Choices, now = new Date(
   const id = await sha256(
     JSON.stringify([data.provider, accountScope, conversationId ?? [url, fallback]])
   );
-  const rows = data.messages.filter((_, index) => options.selected.has(index));
+  const selected = (m: CaptureMessage, index: number) => {
+    const role = inferRole(m.author, "You");
+    return (
+      options.selected.has(index) &&
+      role !== "system" &&
+      !/^(?:developer|analysis|internal)$/i.test(m.author.trim()) &&
+      (role !== "tool" || options.includeTools !== false)
+    );
+  };
+  const rows = data.messages.filter(selected);
+  let omittedTools = 0;
   const report = coverage(data, rows);
   const source =
     (["state", "dom", "api", "page", "file"] as const).find((v) => v === data.source) ?? null;
   const messages = [];
   for (const [index, m] of data.messages.entries()) {
-    if (!options.selected.has(index)) continue;
+    if (!selected(m, index)) {
+      if (inferRole(m.author, "You") === "tool") omittedTools++;
+      continue;
+    }
     if (index > 0 && index % 500 === 0) await new Promise((r) => setTimeout(r, 0));
     const role = inferRole(m.author, "You");
+    const parts = blocks(m, clean);
+    let interactiveMarkdown =
+      role === "assistant" && m.interactiveMarkdown ? clean(m.interactiveMarkdown) : undefined;
+    if (role === "assistant" && options.redact) {
+      // Markup may split a credential across tags. Keep only the redacted
+      // static view in this case, even in JSON. Preserve protected segments.
+      for (const part of parts) {
+        if (part.kind && part.kind !== "interactive") continue;
+        const projected = readableMarkdown(
+          part.text,
+          parts.length === 1 ? interactiveMarkdown : undefined
+        );
+        if (projected !== part.text && hasSensitive(projected)) {
+          part.text = clean(projected);
+          interactiveMarkdown = undefined;
+        }
+      }
+    }
     messages.push({
       index,
       id: m.id ? clean(m.id) : null,
@@ -72,7 +105,8 @@ export async function normalize(data: Capture, options: Choices, now = new Date(
         timestamp(m.timestamp) || (role === "assistant" && (m.model || m.modelName))
           ? (m.metadataSource ?? source)
           : null,
-      blocks: blocks(m, clean),
+      blocks: parts,
+      ...(interactiveMarkdown ? { interactiveMarkdown } : {}),
       ...(m.attachments?.length
         ? {
             attachments: m.attachments.map((f) => ({
@@ -88,6 +122,10 @@ export async function normalize(data: Capture, options: Choices, now = new Date(
       ...(m.omissions?.length ? { omissions: m.omissions } : {})
     });
   }
+  if (messages.some((m) => m.role === "tool" && hasSensitive(m)))
+    throw Error(
+      "Tool output may contain credentials. Enable redaction or exclude the affected tool outputs."
+    );
   if (!messages.length) throw Error("Select at least one message.");
   const subset = messages.length < data.messages.length;
   const completeness =
@@ -128,6 +166,7 @@ export async function normalize(data: Capture, options: Choices, now = new Date(
       strategy: data.strategy,
       completeness,
       subset,
+      ...(omittedTools ? { omittedToolOutputs: omittedTools } : {}),
       redacted: !!options.redact
     },
     messageCount: messages.length,
@@ -166,6 +205,29 @@ function blocks(row: CaptureMessage, clean: (text: string) => string): Block[] {
 export type Conversation = Awaited<ReturnType<typeof normalize>>;
 export function bodyText(message: Conversation["messages"][number]) {
   return message.blocks.map((b) => b.text).join(message.blocks.some((b) => b.kind) ? "" : "\n\n");
+}
+
+function projectBody(message: Conversation["messages"][number]) {
+  if (message.role === "tool") {
+    const text = bodyText(message);
+    let ticks = 3;
+    for (const match of text.matchAll(/`+/g)) ticks = Math.max(ticks, match[0].length + 1);
+    const fence = "`".repeat(ticks);
+    return fence + "text\n" + text + (text.endsWith("\n") ? "" : "\n") + fence;
+  }
+  if (message.role !== "assistant") return bodyText(message);
+  if (!message.blocks.some((b) => b.kind && b.kind !== "interactive"))
+    return readableMarkdown(bodyText(message), message.interactiveMarkdown);
+  return message.blocks
+    .map((b) => (!b.kind || b.kind === "interactive" ? readableMarkdown(b.text) : b.text))
+    .join("");
+}
+
+export function markdownBody(message: Conversation["messages"][number], redacted = false) {
+  const projection = projectBody(message);
+  if (message.role !== "assistant") return projection;
+  const safe = cleanLinks(projection);
+  return redacted ? redact(safe) : safe;
 }
 
 function singleLine(text: string) {
@@ -212,6 +274,8 @@ export function markdown(c: Conversation, info = true) {
     exported_at: c.exportedAt,
     language: c.language,
     message_count: c.messageCount,
+    tool_outputs: c.messages.filter((m) => m.role === "tool").length,
+    omitted_tool_outputs: c.extraction.omittedToolOutputs ?? 0,
     completeness: c.extraction.completeness,
     source_url: c.sourceUrl,
     extraction_strategy: c.extraction.strategy,
@@ -251,6 +315,11 @@ export function markdown(c: Conversation, info = true) {
             "- **Source** · <" + c.sourceUrl + ">"
           ].join("\n")
         : `**${c.extraction.completeness}** · ${c.messageCount} messages · ${c.providerName}`,
+      c.extraction.omittedToolOutputs
+        ? "Filtered export · " +
+          c.extraction.omittedToolOutputs +
+          " tool output(s) intentionally excluded."
+        : "",
       c.extraction.redacted ? "Credential redaction enabled." : "",
       c.coverage.attachments ? "Attachment references only. Original files are not included." : "",
       c.coverage.omissions.length ? "Known omissions · " + c.coverage.omissions.join(", ") : "",
@@ -270,7 +339,7 @@ export function markdown(c: Conversation, info = true) {
             singleLine(
               [m.index + 1, m.role, m.timestamp, m.model, m.modelName].filter(Boolean).join(" · ")
             ),
-          bodyText(m),
+          markdownBody(m, c.extraction.redacted),
           ...(m.attachments ?? []).map(
             (a) => "File reference · " + singleLine(a.name) + " (not downloaded)"
           ),
@@ -291,14 +360,19 @@ export interface ArchivePackage {
   completeness: Conversation["extraction"]["completeness"];
   hash: string;
   files: Record<string, string>;
+  zipBytes?: Uint8Array<ArrayBuffer>;
 }
-export async function pack(c: Conversation, format: Format): Promise<ArchivePackage> {
+export async function pack(
+  c: Conversation,
+  format: Format,
+  localInfo?: boolean
+): Promise<ArchivePackage> {
   const files: Record<string, string> = {};
-  if (format !== "md") files["conversation.json"] = JSON.stringify(c, null, 2) + "\n";
-  if (format !== "json") files["conversation.md"] = markdown(c);
-  const checksums = Object.fromEntries(
-    await Promise.all(Object.entries(files).map(async ([name, text]) => [name, await sha256(text)]))
-  );
+  if (format !== "md")
+    files["conversation.json"] = JSON.stringify(c, null, 2) + (localInfo === undefined ? "\n" : "");
+  if (format !== "json") files["conversation.md"] = markdown(c, localInfo);
+  const checksums: Record<string, string> = {};
+  for (const [name, text] of Object.entries(files)) checksums[name] = await sha256(text);
   const { messages, ...metadata } = c;
   if (messages.length !== metadata.messageCount) throw Error("Inconsistent message count.");
   files["metadata.json"] = JSON.stringify({ ...metadata, checksums }, null, 2) + "\n";

@@ -56,7 +56,7 @@ export function csv(c: Conversation) {
     )
   ].join("\r\n");
 }
-export function download(c: Conversation, format: string, template: string, metadata: boolean) {
+export function downloadBase(c: Conversation, template: string) {
   const values: Record<string, string> = {
     platform: c.provider,
     title: c.title,
@@ -71,6 +71,9 @@ export function download(c: Conversation, format: string, template: string, meta
       Object.hasOwn(values, key) ? values[key]! : ""
     )
   );
+  return base + "--" + c.extraction.completeness + "-" + c.id.slice(0, 10);
+}
+export function download(c: Conversation, format: string, template: string, metadata: boolean) {
   const ext = format === "obsidian" ? "md" : format === "context" ? "context.md" : format;
   const content =
     format === "context"
@@ -84,8 +87,11 @@ export function download(c: Conversation, format: string, template: string, meta
             : format === "csv"
               ? csv(c)
               : markdown(c, metadata || format === "obsidian");
+  downloadBytes(downloadBase(c, template) + "." + ext, content);
+}
+export function downloadBytes(name: string, content: string | Uint8Array<ArrayBuffer>) {
   const link = document.createElement("a");
-  link.download = base + "--" + c.extraction.completeness + "-" + c.id.slice(0, 10) + "." + ext;
+  link.download = name;
   link.href = URL.createObjectURL(new Blob([content], { type: "application/octet-stream" }));
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);

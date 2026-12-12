@@ -104,6 +104,10 @@
         },
         "redacted": {
           "type": "boolean"
+        },
+        "omittedToolOutputs": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     },
@@ -361,6 +365,90 @@
         "file",
         "page"
       ]
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "file",
+        "sha256",
+        "size"
+      ],
+      "properties": {
+        "format": {
+          "const": "zip"
+        },
+        "file": {
+          "const": "conversation.zip"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12582912
+        }
+      }
+    },
+    "localAttachments": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "messageIndex",
+          "attachmentIndex",
+          "path",
+          "size",
+          "sha256",
+          "source",
+          "mimeType"
+        ],
+        "properties": {
+          "messageIndex": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "attachmentIndex": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 267,
+            "pattern": "^attachments/[1-9][0-9]*-[1-9][0-9]*-[^/\\\\]+\\.(?:png|jpe?g|webp|pdf|txt|md|csv|json)$"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8388608
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "source": {
+            "const": "local-selection"
+          },
+          "mimeType": {
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp",
+              "application/pdf",
+              "text/plain",
+              "text/markdown",
+              "text/csv",
+              "application/json"
+            ]
+          }
+        }
+      }
     }
   }
 }
