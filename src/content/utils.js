@@ -111,7 +111,7 @@
     );
   }
 
-  function isExcluded(node, cache) {
+  function isExcluded(node, cache, allowEditor = false) {
     if (
       node.checkVisibility &&
       !node.checkVisibility({ visibilityProperty: true }) &&
@@ -128,7 +128,7 @@
         break;
       }
       if (cache) path.push(ancestor);
-      if (isUi(ancestor)) {
+      if (isUi(ancestor, allowEditor && ancestor === node)) {
         blocked = true;
         break;
       }
@@ -280,8 +280,36 @@
   }
 
   // A role element and a document can be siblings under the same message turn.
+  const writingSurface =
+    "[data-writing-block],[data-writing-block-id],[data-oai-writing-block-surface]," +
+    '[data-testid="writing-block"],[data-testid="chatgpt-writing-block"],[data-testid="writing-block-container"]';
+  const writingBody =
+    '.writing-block-editor,[data-writing-block-fullscreen-editor-region="true"],' +
+    '[data-writing-block-editor],[data-writing-block-content],[data-testid="writing-block-content"],[data-testid="writing-block-editor"]';
+  const writingHeader =
+    '[data-testid="writing-block-header-surface"],[data-writing-block-fullscreen-header-surface]';
+  const writingShell = "[data-writing-block-fullscreen-fallback-target]";
+  const writingSelector = [writingSurface, writingBody, writingHeader, writingShell].join(",");
+  const citations =
+    '[data-citation],[data-citation-index],[data-citation-target],[data-citation-url],[data-pplx-citation-url],[data-testid*="citation"]';
+  // Most text and table nodes carry no document markers. Keep long selector
+  // matches out of their hot path, especially on fully mounted histories.
+  function isWriting(node, testId) {
+    return (
+      node.hasAttribute("data-writing-block") ||
+      node.hasAttribute("data-oai-writing-block-surface") ||
+      node.hasAttribute("data-writing-block-id") ||
+      node.hasAttribute("data-writing-block-fullscreen-fallback-target") ||
+      node.hasAttribute("data-writing-block-fullscreen-header-surface") ||
+      node.hasAttribute("data-writing-block-editor") ||
+      node.hasAttribute("data-writing-block-content") ||
+      node.getAttribute("data-writing-block-fullscreen-editor-region") === "true" ||
+      (testId?.includes("writing-block") && node.matches(writingSelector)) ||
+      (node.getAttribute("class")?.includes("writing-block-editor") &&
+        node.classList.contains("writing-block-editor"))
+    );
+  }
   const surfaces = [
-    ["writing", "data-writing-block", "writing-block"],
     ["canvas", "data-canvas-id", "canvas-document"],
     ["artifact", "data-artifact-id", "artifact-content"],
     ["document", "data-document-id", "document-content"],
@@ -291,10 +319,15 @@
   ];
   const richSelector =
     surfaces.map(([, attr, id]) => `[${attr}],[data-testid="${id}"]`).join(",") +
-    ",[data-filename],img,iframe,canvas,a[download]";
+    "," +
+    writingSelector +
+    "," +
+    citations +
+    ',[data-filename],[data-file-name],img,iframe,canvas,a[download],a[href^="sandbox:/mnt/data/"]';
   function hasRichContent(ancestor, except = null) {
     for (const node of ancestor.querySelectorAll(richSelector)) {
-      if (!except?.contains(node) && !isExcluded(node)) return true;
+      if (!except?.contains(node) && !isExcluded(node, undefined, node.matches(writingBody)))
+        return true;
     }
     return false;
   }
@@ -304,20 +337,21 @@
   function getCleanText(element, adapter, details = {}) {
     if (!element) return "";
     let insideDocument = false;
+    let insideCitation = false;
     let depth = 0;
     let unsupported = 0;
     let separator;
     const kinds = [];
     // Mark boundaries through trimming, nesting and Markdown indentation.
     // The per-message nonce never leaves this function. Equal text may repeat.
-    function marked(kind, body) {
+    function marked(kind, body, blockId) {
       if (insideDocument) return body;
       if (kinds.length >= 4096) {
         omit("truncated");
         return body;
       }
       separator ??= "\0" + globalScope.crypto.randomUUID() + "\0";
-      kinds.push(kind);
+      kinds.push({ kind, blockId });
       return separator + body + separator;
     }
 
@@ -326,11 +360,26 @@
       if (!reasons.includes(reason)) reasons.push(reason);
     }
     function children(node) {
+      if (node.localName !== "slot" && !node.shadowRoot && node.firstChild === node.lastChild) {
+        return node.firstChild ? render(node.firstChild) : "";
+      }
       const parts =
         node.localName === "slot"
           ? node.assignedNodes({ flatten: true })
           : (node.shadowRoot || node).childNodes;
-      return Array.from(parts, render).join("");
+      const result = [];
+      for (const child of parts) {
+        let segment = render(child);
+        if (!segment) continue;
+        if (
+          (child.localName === "pre" || child.localName === "code") &&
+          segment.startsWith("\n\n") &&
+          result.at(-1)?.endsWith("\n\n")
+        )
+          segment = segment.slice(2);
+        result.push(segment);
+      }
+      return result.join("");
     }
 
     function eligible(node, boundary, allowEditor = false) {
@@ -348,18 +397,68 @@
 
     function documentText(host, kind) {
       const scope = host.shadowRoot || host;
-      const title = scope.querySelector(
-        '[data-testid="writing-block-header-surface"],[data-document-title]'
-      );
-      const heading = title && eligible(title, scope) ? children(title).trim() : "";
+      const writing = kind === "writing";
+      if (writing) {
+        // A detached editor can be mounted under another turn during a
+        // transition. Require any explicit owner to agree with the speaker.
+        const owner = (node) =>
+          node?.getAttribute("data-message-id") ||
+          node?.getAttribute("data-content-search-message-ids") ||
+          node?.getAttribute("data-chatgpt-search-message-ids");
+        const current =
+          owner(element) || owner(element.querySelector("[data-message-author-role]"));
+        if (current) {
+          const owners = scope.querySelectorAll(
+            "[data-message-id],[data-content-search-message-ids],[data-chatgpt-search-message-ids]"
+          );
+          let foreign = Array.from(owners).some((node) => owner(node) !== current);
+          for (let node = host; node && node !== element; node = node.parentElement) {
+            if (owner(node) && owner(node) !== current) foreign = true;
+          }
+          if (foreign) {
+            omit("writing");
+            return "[Writing block unavailable]\n\n";
+          }
+        }
+        // A shared shell may contain several independent documents. Keep the
+        // individual boundaries and IDs instead of taking the first editor.
+        const nestedSurfaces = scope.querySelectorAll(writingSurface);
+        if (
+          nestedSurfaces.length > 1 &&
+          Array.from(nestedSurfaces).some((node) => !nestedSurfaces[0].contains(node))
+        ) {
+          return children(host);
+        }
+      }
+      const title = scope.querySelector(writingHeader + ",[data-document-title]");
+      let heading =
+        title && eligible(title, scope)
+          ? children(title)
+              .trim()
+              .replace(/[\r\n]+/g, " ")
+          : "";
+      if (writing && /^writing$/i.test(heading)) heading = "";
       // Prefer the actual editor over wrappers that also carry a content marker.
-      const editors = scope.querySelectorAll(".ProseMirror");
+      const editors = scope.querySelectorAll(
+        writing
+          ? '.ProseMirror,[data-writing-block-fullscreen-editor-region="true"]'
+          : ".ProseMirror"
+      );
       const candidates = editors.length
         ? editors
         : scope.querySelectorAll(
-            '[data-writing-block-content],[data-testid="writing-block-content"],[data-document-content]'
+            writing
+              ? writingBody + ",[data-document-content]"
+              : '[data-document-content],[data-writing-block-content],[data-testid="writing-block-content"]'
           );
-      const editor = Array.from(candidates).find((node) => eligible(node, scope, true));
+      const visible = Array.from(candidates).filter((node) => eligible(node, scope, true));
+      if (writing && visible.length > 1 && visible.some((node) => !visible[0].contains(node))) {
+        // Several editors with no separate shell or revision evidence cannot
+        // be matched safely. Never guess which one represents the saved text.
+        omit("writing");
+        return "[Writing block unavailable]\n\n";
+      }
+      const editor = visible[0];
       const body = editor || scope;
       const nested = insideDocument;
       const previousOmissions = unsupported;
@@ -367,15 +466,37 @@
       let text = "";
       if (editor || !candidates.length) {
         text = children(body);
-        if (body.children.length) text = text.replace(/\n\n$/, "");
+        if (body.children.length && body.lastElementChild.localName !== "br")
+          text = text.replace(/\n\n$/, "");
       }
       insideDocument = nested;
+      // A deferred editor can leave only its shell, title or loading label.
+      // These are signals of an unresolved document, never recovered body text.
+      if (writing && /^(?:writing|loading(?:\.{3}|…)?)$/i.test(text.trim())) text = "";
+      const pending =
+        writing &&
+        (host.getAttribute("aria-busy") === "true" ||
+          !!scope.querySelector(
+            '[aria-busy="true"],[data-truncated="true"],.cm-gap,.cm-collapsePlaceholder'
+          ));
       let result = heading ? "**" + heading + "**\n\n" : "";
-      if (unsupported > previousOmissions || !text.trim()) {
+      if (unsupported > previousOmissions || pending || !text.trim()) {
         omit(kind);
-        if (text.trim()) result += text + "\n\n";
+        if (text.trim() && text.trim() !== "[Writing block unavailable]") result += text + "\n\n";
         result += kind === "writing" ? "[Writing block unavailable]" : "[" + kind + " unavailable]";
-      } else result += marked(kind, text);
+        unsupported++;
+      } else {
+        const id =
+          writing &&
+          (host.getAttribute("data-writing-block-id") ||
+            editor?.getAttribute("data-writing-block-id") ||
+            host.getAttribute("data-writing-block"));
+        result += marked(
+          kind,
+          text,
+          id && /^[\w-]{1,160}$/.test(id) && !/^(true|false)$/i.test(id) ? id : undefined
+        );
+      }
       return result + "\n\n";
     }
 
@@ -431,10 +552,12 @@
       return "\n\n" + marked("code", fence(text, language)) + "\n\n";
     }
 
-    function attachment(node) {
+    function attachment(node, filename) {
       const image = node.localName === "img";
       const label =
+        filename ||
         node.getAttribute("data-filename") ||
+        node.getAttribute("data-file-name") ||
         node.getAttribute("download") ||
         node.getAttribute("alt") ||
         node.getAttribute("title") ||
@@ -481,16 +604,38 @@
       const tag = node.localName;
       // Editable text is eligible only inside an identified document. Never
       // promote generic textbox or composer content into a message.
-      if (isUi(node, node.hasAttribute("data-writing-block"))) return "";
+      const testId = node.getAttribute("data-testid");
+      const writing = node.hasAttributes() && isWriting(node, testId);
+      if (isUi(node, writing || (insideDocument && node.classList.contains("ProseMirror"))))
+        return "";
       if (
         insideDocument &&
-        (node.getAttribute("data-testid") === "writing-block-header-surface" ||
-          node.hasAttribute("data-document-title"))
+        ((writing && node.matches(writingHeader)) || node.hasAttribute("data-document-title"))
       )
         return "";
+      if (writing) {
+        if (node.matches(writingHeader)) {
+          if (node.nextElementSibling?.matches(writingBody + "," + writingSurface)) return "";
+          omit("writing");
+          return "[Writing block unavailable]\n\n";
+        }
+        if (node.matches(writingShell) && node.querySelector(writingSurface)) return children(node);
+        return documentText(node, "writing");
+      }
+      if (tag === "a" && node.getAttribute("href")?.startsWith("sandbox:/mnt/data/")) {
+        const file = node.getAttribute("href").split(/[?#]/, 1)[0].split("/").at(-1);
+        let name;
+        try {
+          name = decodeURIComponent(file);
+        } catch {
+          /* Keep an explicit unavailable file. */
+        }
+        return attachment(node, name);
+      }
       if (
         tag === "img" ||
         node.hasAttribute("data-filename") ||
+        node.hasAttribute("data-file-name") ||
         (tag === "a" && node.hasAttribute("download"))
       )
         return attachment(node);
@@ -501,10 +646,18 @@
         unsupported++;
         return "[" + reason + " unavailable" + (label ? ": " + label : "") + "]";
       }
+      const citation =
+        node.hasAttributes() &&
+        (testId?.includes("citation") ||
+          node.hasAttribute("data-citation") ||
+          node.hasAttribute("data-citation-target") ||
+          node.hasAttribute("data-citation-index") ||
+          node.hasAttribute("data-citation-url") ||
+          node.hasAttribute("data-pplx-citation-url"));
       if (
         (tag === "button" || node.getAttribute("role") === "button") &&
-        !node.hasAttribute("data-citation") &&
-        !node.hasAttribute("data-pplx-citation-url")
+        !citation &&
+        !(insideCitation && tag === "a")
       )
         return "";
       if (tag === "input")
@@ -524,6 +677,12 @@
       }
       if (tag === "code") {
         const text = codeText(node);
+        if (/[\r\n]/.test(text)) {
+          const lang =
+            node.getAttribute("data-language") ||
+            node.className.match(/(?:lang|language)-([\w.#+-]+)/)?.[1];
+          return "\n\n" + marked("code", fence(text, lang)) + "\n\n";
+        }
         let width = 1;
         for (const ticks of text.matchAll(/`+/g)) width = Math.max(width, ticks[0].length + 1);
         const ticks = "`".repeat(width);
@@ -531,7 +690,6 @@
         return ticks + space + text + space + ticks;
       }
       if (node.hasAttributes()) {
-        const testId = node.getAttribute("data-testid");
         for (const [kind, attribute, id] of surfaces) {
           if (node.hasAttribute(attribute) || testId === id) return documentText(node, kind);
         }
@@ -561,12 +719,33 @@
         );
         return "\n\n" + rows.map((row) => "| " + row.join(" | ") + " |").join("\n") + "\n\n";
       }
-      if (tag === "a" || node.hasAttribute("data-pplx-citation-url")) {
-        const href = linkTarget(
-          node.getAttribute("data-pplx-citation-url") || node.getAttribute("href")
-        );
+      if (tag === "a" || citation) {
+        const target =
+          citation &&
+          (node.getAttribute("data-citation-url") ||
+            node.getAttribute("data-pplx-citation-url") ||
+            node.getAttribute("data-citation-target") ||
+            node.getAttribute("data-citation"));
+        const raw = node.getAttribute("href") || target;
+        const href =
+          (citation || insideCitation) && (!raw || !/^https?:\/\//i.test(raw))
+            ? ""
+            : linkTarget(raw);
+        const wasCitation = insideCitation;
+        const before = details.citations?.length ?? 0;
+        insideCitation ||= citation;
         const label = children(node).trim() || node.getAttribute("aria-label") || href;
-        if (!href) return label;
+        insideCitation = wasCitation;
+        if (!href) {
+          if (citation && before === (details.citations?.length ?? 0)) omit("citation");
+          return label || (citation ? "[Citation unavailable]" : "");
+        }
+        if ((citation || wasCitation) && before === (details.citations?.length ?? 0)) {
+          if (!details.citations) Object.defineProperty(details, "citations", { value: [] });
+          if (details.citations.length < 512 && href.length <= 2048)
+            details.citations.push({ target: href, title: label.slice(0, 512) });
+          else omit("citation");
+        }
         return "[" + label.replace(/\]/g, "\\]") + "](" + href + ")";
       }
       if (tag === "ul" || tag === "ol") return list(node);
@@ -576,6 +755,7 @@
         return childText.trim()
           ? "#".repeat(Number(tag[1])) + " " + childText.trim().replace(/\n+/g, " ") + "\n\n"
           : "";
+      if (insideDocument && node.classList.contains("ProseMirror")) return childText;
       if (["p", "div", "section", "article"].includes(tag))
         return (insideDocument ? childText : childText.trim()) + "\n\n";
       if (tag === "strong" || tag === "b") return "**" + childText + "**";
@@ -591,7 +771,10 @@
     let position = 0;
     for (const [index, chunk] of chunks.entries()) {
       if (index % 2 === 1) {
-        rich.push({ kind: kinds[(index - 1) / 2], start: position, end: position + chunk.length });
+        const { kind, blockId } = kinds[(index - 1) / 2];
+        const range = { kind, start: position, end: position + chunk.length };
+        if (blockId) Object.defineProperty(range, "blockId", { value: blockId });
+        rich.push(range);
       }
       position += chunk.length;
     }
@@ -659,6 +842,8 @@
     firstMatchDeep,
     getCleanText,
     hasRichContent,
+    writingSelector,
+    writingBody,
     getBestScroller,
     inferAlternatingAuthor,
     isExcluded,
