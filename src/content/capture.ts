@@ -1,4 +1,14 @@
 import {
+  stages,
+  captureBudget,
+  readTurn,
+  sourceFields,
+  type Segment,
+  type Attachment,
+  type Stage
+} from "./fields.ts";
+import { coverage } from "../archive/coverage.ts";
+import {
   CaptureFault,
   classify,
   evidence,
@@ -14,11 +24,25 @@ export interface CaptureMessage {
   id?: string;
   parentId?: string;
   model?: string;
-  timestamp?: string;
+  timestamp?: string | number;
+  modelName?: string;
+  rich?: Segment[];
+  omissions?: string[];
+  attachments?: Attachment[];
 }
 
 export interface Capture {
   provider: string;
+  createdAt?: string | number;
+  modifiedAt?: string | number;
+  model?: string;
+  modelName?: string;
+  language?: string;
+  expected?: number;
+  alternateBranches?: number;
+  startVerified?: boolean;
+  branchVerified?: boolean;
+  tail?: boolean;
   url: string;
   title: string;
   source: string;
@@ -28,27 +52,6 @@ export interface Capture {
 }
 
 const MAX_MESSAGES = 100_000;
-const MAX_BYTES = 64 * 1024 * 1024;
-
-function parseTurn(value: unknown): CaptureMessage {
-  if (!value || typeof value !== "object") throw Error();
-  const turn = value as Record<string, unknown>;
-  if (
-    typeof turn.author !== "string" ||
-    !turn.author ||
-    turn.author.length > 64 ||
-    typeof turn.content !== "string" ||
-    !turn.content ||
-    turn.content.length > MAX_BYTES / 8
-  )
-    throw Error();
-  const result: CaptureMessage = { author: turn.author, content: turn.content };
-  for (const key of ["id", "parentId", "model", "timestamp"] as const) {
-    const field = turn[key];
-    if (typeof field === "string" && /^[\w./:+-]{1,160}$/.test(field)) result[key] = field;
-  }
-  return result;
-}
 
 /** One main-frame port, disconnected on navigation, cancellation, timeout or completion. */
 export async function capture(
@@ -57,7 +60,7 @@ export async function capture(
   signal: AbortSignal,
   limit = 0,
   report: Report = { mode: "auto" },
-  onStage?: (stage: "detected" | "waiting") => void
+  onStage?: (stage: Stage) => void
 ): Promise<Capture> {
   const interrupted = new CaptureFault("interrupted");
   if (
@@ -97,8 +100,7 @@ export async function capture(
   const port = chrome.tabs.connect(tabId, { documentId, name: "archive-capture-v2" });
   return new Promise<Capture>((resolve, reject) => {
     const messages: CaptureMessage[] = [];
-    let total = 0;
-    const encoder = new TextEncoder();
+    const charge = captureBudget();
     const timeout = setTimeout(() => finish(new CaptureFault("timeout")), 180_000);
     const cancel = () => finish(new DOMException("Capture cancelled.", "AbortError"));
     const disconnect = () => {
@@ -116,7 +118,9 @@ export async function capture(
     }
     function receive(event: Record<string, unknown>) {
       try {
-        if (event.type === "waiting") {
+        if (event.type === "stage" && stages.some((s) => s === event.stage)) {
+          onStage?.(event.stage as Stage);
+        } else if (event.type === "waiting") {
           report.evidence = evidence(event.evidence);
           onStage?.("waiting");
         } else if (
@@ -137,11 +141,8 @@ export async function capture(
           messages.length + event.rows.length <= (limit || MAX_MESSAGES)
         ) {
           for (const row of event.rows) {
-            const turn = parseTurn(row);
-            const bytes = encoder.encode(turn.content).length;
-            if (bytes > MAX_BYTES / 8) throw Error();
-            total += bytes;
-            if (total > MAX_BYTES) throw Error();
+            const turn = readTurn(row);
+            charge(turn);
             messages.push(turn);
           }
           port.postMessage({ type: "next", start: messages.length });
@@ -158,7 +159,7 @@ export async function capture(
           typeof event.strategy === "string" &&
           /^[a-z0-9-]{1,64}$/.test(event.strategy) &&
           ((event.completeness === "branch" &&
-            ((event.source === "api" && providerId === "claude") ||
+            ((event.source === "api" && (providerId === "claude" || providerId === "chatgpt")) ||
               (event.source === "state" && providerId === "chatgpt"))) ||
             event.completeness === "partial" ||
             event.completeness === "unverified")
@@ -167,16 +168,32 @@ export async function capture(
           report.source = event.source;
           report.strategy = event.strategy;
           report.count = event.count;
-          report.completeness = report.mode === "visible" ? "partial" : event.completeness;
-          finish({
+          const fields = sourceFields(event);
+          const completeness =
+            report.mode === "visible" ||
+            fields.tail ||
+            messages.some((m) => m.omissions?.length) ||
+            (fields.expected && fields.expected !== messages.length)
+              ? "partial"
+              : event.completeness;
+          report.completeness = completeness;
+          const data: Capture = {
+            ...fields,
+            branchVerified:
+              event.branchVerified === true &&
+              report.mode === "auto" &&
+              ((providerId === "chatgpt" && ["api", "state"].includes(event.source)) ||
+                (providerId === "claude" && event.source === "api")),
             provider: providerId,
             url,
             title: event.title,
             source: event.source,
             strategy: event.strategy,
-            completeness: report.mode === "visible" ? "partial" : event.completeness,
+            completeness,
             messages
-          });
+          };
+          report.coverage = coverage(data);
+          finish(data);
         } else if (
           event.type === "error" &&
           typeof event.code === "string" &&
@@ -185,8 +202,8 @@ export async function capture(
           report.evidence = evidence(event.evidence);
           finish(new CaptureFault(event.code as Failure));
         } else finish(interrupted);
-      } catch {
-        finish(new CaptureFault("invalid"));
+      } catch (error) {
+        finish(new CaptureFault(error instanceof RangeError ? "size" : "invalid"));
       }
     }
     signal.addEventListener("abort", cancel, { once: true });

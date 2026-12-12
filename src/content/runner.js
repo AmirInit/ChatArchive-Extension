@@ -1,5 +1,7 @@
 import { waitForTurns } from "./readiness.ts";
-import { cleanLinks } from "../archive/safety.ts";
+import { normalize, markdown } from "../archive/model.ts";
+import { captureBudget, readTurn, sourceFields } from "./fields.ts";
+import { progressCard } from "./progress.ts";
 
 (function registerRunner(globalScope) {
   const app = globalScope.ChatArchive;
@@ -36,13 +38,30 @@ import { cleanLinks } from "../archive/safety.ts";
       .extractConversation(document, current, { transcriptOnly: true })
       .then(async (result) => {
         if (!result.messages.length || location.href !== start) throw Error();
-        const text = [
-          "# " + (result.title || result.adapter.displayName),
-          "Capture: " + result.completeness,
-          "Source: " + url(),
-          ...result.messages.map((m) => "## " + m.author + "\n\n" + m.content)
-        ].join("\n\n");
-        await navigator.clipboard.writeText(cleanLinks(text));
+        const charge = captureBudget();
+        const data = await normalize(
+          {
+            ...sourceFields(result),
+            provider: result.adapter.id,
+            url: url(),
+            title: result.title || result.adapter.displayName,
+            source: result.source,
+            strategy: result.strategyId,
+            completeness: result.completeness,
+            branchVerified: result.branch === true && !result.historyPartial,
+            messages: result.messages.map((value) => {
+              const row = readTurn(value);
+              charge(row);
+              return row;
+            })
+          },
+          {
+            title: result.title || result.adapter.displayName,
+            selected: new Set(result.messages.keys())
+          }
+        );
+        if (location.href !== start) throw Error();
+        await navigator.clipboard.writeText(markdown(data));
         respond({ ok: true });
       })
       .catch(() => respond({ ok: false, error: "Copy failed. Use the export workspace." }))
@@ -62,9 +81,9 @@ import { cleanLinks } from "../archive/safety.ts";
     const control = app.extractor.createStopController();
     let result;
     let offset = 0;
-    let bytes = 0;
+    const charge = captureBudget();
     let closed = false;
-    const encoder = new TextEncoder();
+    let progress;
     const timeout = setTimeout(() => fail("timeout"), 180_000);
     const attempts = [];
     let waited = false;
@@ -90,6 +109,7 @@ import { cleanLinks } from "../archive/safety.ts";
 
     function cleanup() {
       closed = true;
+      progress?.close();
       clearTimeout(timeout);
       globalScope.navigation?.removeEventListener("currententrychange", changed);
       globalScope.removeEventListener("popstate", changed);
@@ -124,19 +144,30 @@ import { cleanLinks } from "../archive/safety.ts";
           strategy: result.strategyId,
           completeness: result.completeness,
           count: offset,
+          expected: result.expected,
+          branchVerified: result.branch === true && !result.historyPartial,
+          alternateBranches: result.alternateBranches,
+          startVerified: result.startVerified,
+          tail: result.tail,
+          createdAt: result.createdAt,
+          modifiedAt: result.modifiedAt,
+          model: result.model,
+          modelName: result.modelName,
+          language: result.language,
           evidence: evidence()
         });
         cleanup();
         return;
       }
       const first = offset;
+      const rows = [];
       let size = 0;
       while (offset < result.messages.length && offset - first < 256 && size < 262144) {
-        const length = encoder.encode(result.messages[offset++].content).length;
-        if (length > 8 * 1024 * 1024 || (bytes += length) > 64 * 1024 * 1024) return fail("size");
-        size += length;
+        const turn = readTurn(result.messages[offset++]);
+        size += charge(turn);
+        rows.push(turn);
       }
-      port.postMessage({ type: "chunk", start: first, rows: result.messages.slice(first, offset) });
+      port.postMessage({ type: "chunk", start: first, rows });
     }
 
     async function receive(event) {
@@ -154,6 +185,7 @@ import { cleanLinks } from "../archive/safety.ts";
         )
           return fail();
         current = control;
+        progress = progressCard(() => fail("cancelled"));
         let last = -Infinity;
         const adapter = app.platforms.findAdapter(location.hostname);
         if (!adapter) return fail("route");
@@ -163,6 +195,12 @@ import { cleanLinks } from "../archive/safety.ts";
             transcriptOnly: true,
             mode,
             skipApi,
+            onStage: (stage) => {
+              if (!closed) {
+                progress.stage(stage);
+                port.postMessage({ type: "stage", stage });
+              }
+            },
             onAttempt: (step) => {
               if (attempts.length < 8) attempts.push(step);
             },
@@ -170,6 +208,7 @@ import { cleanLinks } from "../archive/safety.ts";
             onProgress: ({ messageCount }) => {
               if (!closed && performance.now() - last >= 250) {
                 last = performance.now();
+                progress.count(messageCount);
                 port.postMessage({ type: "progress", count: messageCount });
               }
             }
@@ -178,6 +217,7 @@ import { cleanLinks } from "../archive/safety.ts";
         if (closed) return;
         if (!result.messages.length && mode !== "visible" && !control.stopRequested) {
           waited = true;
+          progress.stage("waiting");
           port.postMessage({ type: "waiting", evidence: evidence() });
           const ready = await waitForTurns(document, selectors, control.controller.signal);
           if (closed) return;
@@ -200,8 +240,10 @@ import { cleanLinks } from "../archive/safety.ts";
         if (mode === "visible") result.completeness = "partial";
         if (result.messages.length > 100_000) return fail("size");
         sendNext();
-      } catch {
-        fail(location.href !== start ? "changed" : "interrupted");
+      } catch (error) {
+        fail(
+          location.href !== start ? "changed" : error instanceof RangeError ? "size" : "interrupted"
+        );
       }
     }
     port.onMessage.addListener(receive);

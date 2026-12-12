@@ -1,4 +1,7 @@
-import type { Capture } from "../content/capture.ts";
+import { coverage, dates, languageTag, timestamp } from "./coverage.ts";
+import { getPlatformById } from "../core/platforms.ts";
+import type { Segment } from "../content/fields.ts";
+import type { Capture, CaptureMessage } from "../content/capture.ts";
 import { inferRole } from "../core/conversation.ts";
 import { cleanLinks, redact } from "./safety.ts";
 
@@ -47,37 +50,63 @@ export async function normalize(data: Capture, options: Choices, now = new Date(
   const id = await sha256(
     JSON.stringify([data.provider, accountScope, conversationId ?? [url, fallback]])
   );
+  const rows = data.messages.filter((_, index) => options.selected.has(index));
+  const report = coverage(data, rows);
   const messages = [];
   for (const [index, m] of data.messages.entries()) {
     if (!options.selected.has(index)) continue;
     if (index > 0 && index % 500 === 0) await new Promise((r) => setTimeout(r, 0));
+    const role = inferRole(m.author, "You");
     messages.push({
       index,
       id: m.id ? clean(m.id) : null,
       parentId: m.parentId ? clean(m.parentId) : null,
-      role: inferRole(m.author, "You"),
+      role,
       author: clean(m.author),
-      model: m.model ? clean(m.model) : null,
-      timestamp:
-        m.timestamp && Number.isFinite(Date.parse(m.timestamp))
-          ? new Date(m.timestamp).toISOString()
-          : null,
-      blocks: [{ type: "markdown" as const, text: clean(m.content) }]
+      model: role === "assistant" && m.model ? clean(m.model) : null,
+      modelName: role === "assistant" && m.modelName ? clean(m.modelName) : null,
+      timestamp: timestamp(m.timestamp),
+      blocks: blocks(m, clean),
+      ...(m.attachments?.length
+        ? {
+            attachments: m.attachments.map((f) => ({
+              name: clean(f.name),
+              status: "reference" as const,
+              path: null,
+              sha256: null,
+              mimeType: f.mimeType ? clean(f.mimeType) : null,
+              size: f.size ?? null
+            }))
+          }
+        : {}),
+      ...(m.omissions?.length ? { omissions: m.omissions } : {})
     });
   }
   if (!messages.length) throw Error("Select at least one message.");
   const subset = messages.length < data.messages.length;
-  const completeness = subset ? ("partial" as const) : data.completeness;
+  const completeness =
+    report.history === "partial" || report.omissions.length
+      ? ("partial" as const)
+      : data.completeness;
+  const models = [...new Set(messages.flatMap((m) => (m.model ? [m.model] : [])))];
   const body = {
     schema: "chatarchive.archive/v1" as const,
     id,
     provider: data.provider,
+    providerName: getPlatformById(data.provider)?.name ?? data.provider,
+    extensionVersion: globalThis.chrome?.runtime?.getManifest?.().version ?? null,
     conversationId: conversationId ? clean(conversationId) : null,
     accountScope,
     identity: conversationId ? "provider" : "snapshot",
     originalTitle: clean(data.title),
     title,
     sourceUrl: clean(url),
+    ...dates(data),
+    language: languageTag(data.language),
+    model: data.model ? clean(data.model) : null,
+    modelName: data.modelName ? clean(data.modelName) : null,
+    models,
+    coverage: report,
     extraction: {
       source: data.source,
       strategy: data.strategy,
@@ -99,32 +128,130 @@ export async function normalize(data: Capture, options: Choices, now = new Date(
     exportedAt: now.toISOString()
   };
 }
+
+type Block = { type: "markdown"; text: string; kind?: Segment["kind"] };
+function blocks(row: CaptureMessage, clean: (text: string) => string): Block[] {
+  const safe = clean(row.content);
+  const plain: Block[] = [{ type: "markdown", text: safe }];
+  if (!row.rich?.length) return plain;
+  const result: Block[] = [];
+  let offset = 0;
+  for (const { start, end, kind } of row.rich) {
+    if (offset < start)
+      result.push({ type: "markdown", text: clean(row.content.slice(offset, start)) });
+    result.push({ type: "markdown", kind, text: clean(row.content.slice(start, end)) });
+    offset = end;
+  }
+  if (offset < row.content.length)
+    result.push({ type: "markdown", text: clean(row.content.slice(offset)) });
+  // A URL or a credential can straddle two ranges. Whole-turn redaction takes priority.
+  return result.map((b) => b.text).join("") === safe ? result : plain;
+}
 export type Conversation = Awaited<ReturnType<typeof normalize>>;
 export function bodyText(message: Conversation["messages"][number]) {
-  return message.blocks.map((b) => b.text).join("\n\n");
+  return message.blocks.map((b) => b.text).join(message.blocks.some((b) => b.kind) ? "" : "\n\n");
 }
 
-export function markdown(c: Conversation, metadata = true) {
-  const header = metadata
-    ? `---\nschema: ${c.schema}\nid: "${c.id}"\nprovider: ${JSON.stringify(c.provider)}\nexported: ${c.exportedAt}\ntags: ${JSON.stringify(c.annotations.tags)}\n---\n\n`
-    : "";
+function singleLine(text: string) {
+  return text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim();
+}
+
+function readableDate(value: string | null, source: string | null) {
+  return value
+    ? value + (source?.startsWith("inferred") ? " (inferred from a message)" : "")
+    : "Unknown";
+}
+function yaml(value: unknown) {
+  // JSON flow collections and quoted scalars are valid YAML 1.2. Escape line
+  // separators explicitly so even a title pasted from Markdown stays one scalar.
+  return JSON.stringify(value).replace(
+    /[\u0085\u2028\u2029]/g,
+    (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")
+  );
+}
+export function markdown(c: Conversation, info = true) {
   const note = c.annotations;
+  const fields = {
+    schema: c.schema,
+    id: c.id,
+    title: c.title,
+    original_title: c.originalTitle,
+    provider: c.provider,
+    provider_name: c.providerName,
+    conversation_id: c.conversationId,
+    model: c.model,
+    model_name: c.modelName,
+    models: c.models,
+    created_at: c.createdAt,
+    created_at_source: c.createdAtSource,
+    updated_at: c.modifiedAt,
+    updated_at_source: c.modifiedAtSource,
+    exported: c.exportedAt,
+    exported_at: c.exportedAt,
+    language: c.language,
+    message_count: c.messageCount,
+    completeness: c.extraction.completeness,
+    source_url: c.sourceUrl,
+    extraction_strategy: c.extraction.strategy,
+    start_verified: c.coverage.startVerified,
+    branch_verified: c.coverage.branchVerified,
+    expected_count: c.coverage.expectedCount,
+    missing_count: c.coverage.missingCount,
+    omissions: c.coverage.omissions,
+    attachment_references: c.coverage.attachments,
+    extension_version: c.extensionVersion,
+    project: note.project || null,
+    tags: note.tags,
+    redacted: c.extraction.redacted
+  };
+  const header = ["---", ...Object.entries(fields).map(([k, v]) => k + ": " + yaml(v)), "---"].join(
+    "\n"
+  );
+  const display = c.models.join(", ") || c.modelName || c.model || "Unknown";
   return (
     [
-      header + "# " + c.title,
-      `**${c.extraction.completeness}** · ${c.messageCount} messages · ${c.provider}${c.extraction.redacted ? " · redacted" : ""}`,
-      metadata ? `Source <${c.sourceUrl}>` : "",
-      note.project ? "Project · " + note.project : "",
+      header,
+      "# " + singleLine(c.title),
+      info
+        ? [
+            "## Conversation information",
+            "",
+            "- **AI platform** · " + c.providerName,
+            "- **Models** · " + singleLine(display),
+            "- **Created** · " + readableDate(c.createdAt, c.createdAtSource),
+            "- **Last modified** · " + readableDate(c.modifiedAt, c.modifiedAtSource),
+            "- **Exported** · " + c.exportedAt,
+            "- **Messages** · " + c.messageCount,
+            "- **Capture** · " + c.extraction.completeness + " · " + c.extraction.strategy,
+            "- **Source** · <" + c.sourceUrl + ">"
+          ].join("\n")
+        : `**${c.extraction.completeness}** · ${c.messageCount} messages · ${c.providerName}`,
+      c.extraction.redacted ? "Credential redaction enabled." : "",
+      c.coverage.attachments ? "Attachment references only. Original files are not included." : "",
+      c.coverage.omissions.length ? "Known omissions · " + c.coverage.omissions.join(", ") : "",
+      note.project ? "Project · " + singleLine(note.project) : "",
       note.notes ? "## Archive notes\n\n" + note.notes : "",
-      ...c.messages.map(
-        (m) =>
-          `## ${m.index + 1} · ${m.role}${m.timestamp ? " · " + m.timestamp : ""}\n\n${bodyText(m)}`
+      ...c.messages.map((m) =>
+        [
+          "## " +
+            singleLine(
+              [m.index + 1, m.role, m.timestamp, m.model, m.modelName].filter(Boolean).join(" · ")
+            ),
+          bodyText(m),
+          ...(m.attachments ?? []).map(
+            (a) => "File reference · " + singleLine(a.name) + " (not downloaded)"
+          ),
+          m.omissions?.length ? "Omitted · " + m.omissions.join(", ") : ""
+        ]
+          .filter(Boolean)
+          .join("\n\n")
       )
     ]
       .filter(Boolean)
       .join("\n\n") + "\n"
   );
 }
+
 export interface ArchivePackage {
   id: string;
   title: string;

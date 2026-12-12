@@ -1,7 +1,12 @@
+import type { Coverage } from "../archive/coverage.ts";
 import { getPlatformById } from "../core/platforms.ts";
 
-export type CaptureMode = "auto" | "dom" | "visible";
+export type CaptureMode = "auto" | "dom" | "visible" | "file";
 export const messages = {
+  absent:
+    "That file does not contain this ChatGPT conversation. Check the export date and select the correct JSON file or part.",
+  invalidFile:
+    "Unsupported or oversized export. Select an extracted ChatGPT conversations JSON file with a valid selected branch.",
   unavailable:
     "The source is closed or site access expired. Return to the conversation and click the extension again.",
   route:
@@ -47,10 +52,10 @@ export function classify(provider: string, path: string) {
 }
 // Only extension-defined names are suitable for copying to a public issue.
 const strategies =
-  "combined role-attributes article-blocks generic-articles chatgpt-turns semantic-tags conversation-blocks container-fallback gemini-turns deepseek-generic grok-bubbles grok-generic perplexity-thread perplexity-generic perplexity-turns testid-selectors claude-layout claude-turns prose-bubbles data-message-role data-turn class-prefix shadow-dom aria-labels data-testids experimental-role chatgpt-state gemini-state claude-api claude-state deepseek-api perplexity-page copilot-shadow copilot-fallback".split(
+  "combined role-attributes article-blocks generic-articles chatgpt-turns semantic-tags conversation-blocks container-fallback gemini-turns deepseek-generic grok-bubbles grok-generic perplexity-thread perplexity-generic perplexity-turns testid-selectors claude-layout claude-turns prose-bubbles data-message-role data-turn class-prefix shadow-dom aria-labels data-testids experimental-role chatgpt-api chatgpt-export chatgpt-state gemini-state claude-api claude-state deepseek-api perplexity-page copilot-shadow copilot-fallback".split(
     " "
   );
-const phases = ["api", "state", "page", "dom"] as const;
+const phases = ["api", "state", "page", "dom", "file"] as const;
 const outcomes = ["found", "unavailable", "empty"] as const;
 function pick<T extends string>(value: unknown, keys: readonly T[]): T | undefined {
   return keys.find((k) => k === value);
@@ -80,6 +85,7 @@ export function evidence(raw: unknown) {
 }
 export interface Report {
   mode: CaptureMode;
+  coverage?: Coverage;
   provider?: string;
   route?: ReturnType<typeof classify>;
   evidence?: ReturnType<typeof evidence>;
@@ -104,13 +110,32 @@ export function diagnosticText(report: Report) {
         "other",
         "unsupported"
       ]),
-      mode: pick(report.mode, ["auto", "dom", "visible"]),
+      mode: pick(report.mode, ["auto", "dom", "visible", "file"]),
       outcome: pick(report.outcome, [...Object.keys(messages), "success"]),
       completeness: pick(report.completeness, ["unverified", "partial", "branch"]),
       source: pick(report.source, phases),
       strategy: pick(report.strategy, strategies),
       count: count(report.count),
       durationMs: Math.min(180000, Math.max(0, Math.round(Number(report.durationMs) || 0))),
+      ...(report.coverage
+        ? {
+            coverage: {
+              startVerified: report.coverage.startVerified === true,
+              branchVerified: report.coverage.branchVerified === true,
+              expected:
+                report.coverage.expectedCount == null ? null : count(report.coverage.expectedCount),
+              missing:
+                report.coverage.missingCount == null ? null : count(report.coverage.missingCount),
+              tail: report.coverage.tail === true,
+              writingBlocks: count(report.coverage.writingBlocks),
+              richBlocks: count(report.coverage.richBlocks),
+              omittedKinds: count(report.coverage.omissions?.length),
+              attachmentReferences: count(report.coverage.attachments),
+              timestamps: count(report.coverage.timestamps),
+              modeled: count(report.coverage.modeled)
+            }
+          }
+        : {}),
       ...evidence(report.evidence)
     },
     null,

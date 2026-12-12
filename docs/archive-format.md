@@ -11,10 +11,20 @@ Canonical JSON Schema 2020-12 files are [conversation](../schemas/conversation.v
 | `id`, `provider`, `accountScope`, `conversationId`, `identity` | Portable identity. A hashed optional account alias distinguishes accounts. An alias is a pseudonym, not encryption. |
 | `originalTitle`, `title`, `sourceUrl` | Captured title, edited title and HTTPS URL without query or fragment. Sensitive links are cleaned. Redacted copies also transform metadata. |
 | `messages` | Ordered selected turns with zero-based original index, optional nullable provider IDs, parent ID, role, author, timestamp, model and ordered blocks. Indices may have gaps. Missing parents can be outside a selection. |
-| `blocks` | Current renderer produces Markdown text, including recognized code, references, math and file labels. Schema reserves optional attachment and link records. No binaries are fetched in this version. |
+| `blocks` | Current renderer produces Markdown text, including recognized code, references, math and file labels. A message can also carry omission categories and reference-only attachments. No binaries are fetched in this version. |
 | `extraction` | Source, strategy, completeness, subset and redaction flags. See [status semantics](provider-support.md#what-the-status-means). A failed extraction has no archive. |
 | `annotations` | User project, tags and notes. These are separate from source turns. Updates replace generated files including annotations. Keep durable hand edits in companion files. |
-| `exportedAt`, `contentHash`, `messageCount` | RFC 3339 UTC export time, content digest and selected count. Optional creation and modification times are reserved for verifiable provider values. |
+| `exportedAt`, `contentHash`, `messageCount` | RFC 3339 UTC export time, content digest and selected count. The export clock is independent of all provider dates. |
+
+## Additions in 2.2
+
+The v1 schema accepts older documents without these fields. Update vendored schemas before validating a newer document. A validator pinned to the earlier closed schema can reject additional properties. No existing files need rewriting.
+
+- `providerName` identifies the service. `model` and `modelName` on the conversation are nullable provider observations. `models` lists distinct IDs on the selected assistant turns in order of appearance. Each assistant message may also carry a model display name. The current model picker supplies no historical evidence. `language` is a provider language tag or null. `extensionVersion` records the manifest version.
+- `createdAt` and `modifiedAt` use UTC RFC 3339. Their `createdAtSource` and `modifiedAtSource` values are `provider`, `inferred-first-message`, `inferred-last-message` or null as appropriate. The first message must have start evidence. Inference for modification requires branch evidence. A selected subset retains the source conversation dates. Epoch seconds, modern 13-digit milliseconds and zoned ISO inputs preserve available fractional digits. Numeric inputs have JavaScript number precision. No export-time substitution.
+- `coverage` distinguishes history, start, branch, possible tail, known omissions, rich blocks, reference count, timestamp availability and modeled turns. `capturedCount` is pre-selection and `messageCount` is the exported count. `expectedCount` can come from the selected eligible provider path or consistent DOM list evidence. `missingCount` compares that expectation with the exported count. Unknown counts are null. `characters` measures source UTF-16 code units before link cleaning and redaction. A branch can be verified while known omissions make the archive partial.
+- Read `messages[].blocks` in order. With any `kind` present, concatenate the text with no separator. Whitespace belongs to the blocks. Writing Blocks use `kind: "writing"`. If a sensitive string spans boundaries, whole-message cleaning wins and the message can become one plain block. Legacy plain Markdown blocks use blank lines between them. Message attachment `status` is `reference` with null path and digest. A name, media type or size is never a downloaded file.
+- Markdown starts with YAML 1.2 frontmatter using JSON-encoded values. `created_at` and `updated_at` have matching provenance fields. `exported_at` and the older `exported` key denote the export clock. Disabling the readable information section keeps the header. JSON retains structured information. Metadata carries the same fields except message bodies, plus file hashes.
 
 ## Identity and integrity
 

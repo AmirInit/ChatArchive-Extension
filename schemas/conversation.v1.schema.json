@@ -61,11 +61,17 @@
       "pattern": "^https://[^?#]+$"
     },
     "createdAt": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "format": "date-time"
     },
     "modifiedAt": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "format": "date-time"
     },
     "extraction": {
@@ -210,6 +216,17 @@
                 },
                 "text": {
                   "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "writing",
+                    "document",
+                    "artifact",
+                    "canvas",
+                    "summary",
+                    "interactive",
+                    "code"
+                  ]
                 }
               }
             },
@@ -249,6 +266,19 @@
                     "null"
                   ],
                   "pattern": "^[0-9a-f]{64}$"
+                },
+                "mimeType": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "size": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
                 }
               }
             }
@@ -272,10 +302,210 @@
                 }
               }
             }
+          },
+          "modelName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "omissions": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "writing",
+                "document",
+                "iframe",
+                "image",
+                "attachment",
+                "interactive",
+                "unsupported",
+                "truncated",
+                "artifact",
+                "canvas",
+                "summary"
+              ]
+            }
           }
         }
       },
       "minItems": 1
+    },
+    "providerName": {
+      "type": "string"
+    },
+    "extensionVersion": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "createdAtSource": {
+      "enum": [
+        null,
+        "provider",
+        "inferred-first-message"
+      ]
+    },
+    "modifiedAtSource": {
+      "enum": [
+        null,
+        "provider",
+        "inferred-last-message"
+      ]
+    },
+    "language": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "modelName": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "history": {
+          "enum": [
+            "partial",
+            "selected-branch",
+            "possible-tail",
+            "unverified"
+          ]
+        },
+        "startVerified": {
+          "type": "boolean"
+        },
+        "branchVerified": {
+          "type": "boolean"
+        },
+        "tail": {
+          "type": "boolean"
+        },
+        "expectedCount": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "missingCount": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "alternateBranches": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "capturedCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "richBlocks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "writingBlocks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "characters": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "attachments": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "timestamps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "modeled": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fidelity": {
+          "enum": [
+            "omissions",
+            "unverified"
+          ]
+        },
+        "richCoverage": {
+          "enum": [
+            "omissions",
+            "captured",
+            "unknown"
+          ]
+        },
+        "attachmentCoverage": {
+          "enum": [
+            "references-only",
+            "unknown"
+          ]
+        },
+        "omissions": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "writing",
+              "document",
+              "iframe",
+              "image",
+              "attachment",
+              "interactive",
+              "unsupported",
+              "truncated",
+              "artifact",
+              "canvas",
+              "summary"
+            ]
+          }
+        }
+      },
+      "required": [
+        "history",
+        "startVerified",
+        "branchVerified",
+        "tail",
+        "expectedCount",
+        "missingCount",
+        "alternateBranches",
+        "capturedCount",
+        "richBlocks",
+        "writingBlocks",
+        "characters",
+        "attachments",
+        "timestamps",
+        "modeled",
+        "fidelity",
+        "richCoverage",
+        "attachmentCoverage",
+        "omissions"
+      ]
     }
   }
 }
