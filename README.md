@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/AmirInit/ChatArchive-Extension/actions/workflows/ci.yml"><img alt="Continuous integration on main" src="https://github.com/AmirInit/ChatArchive-Extension/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="CHANGELOG.md"><img alt="Version 2.1.0 prerelease" src="https://img.shields.io/badge/2.1.0-prerelease-5146b9"></a>
+  <a href="CHANGELOG.md"><img alt="Version 2.2.0 prerelease" src="https://img.shields.io/badge/2.2.0-prerelease-5146b9"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-087965"></a>
 </p>
 
@@ -28,10 +28,12 @@ Pick up a project in another assistant, keep a record of technical decisions or 
 
 **Local by default.** The extension runs on demand in the tab you choose. It needs no ChatArchive account or backend, sends no telemetry and works without GitHub.
 
+**New in 2.2** · Check the beginning of a long ChatGPT Project, recover supported Writing Blocks and see which dates and models the provider exposed. The [release notes](docs/releases/2.2.0.md) explain the live verification gap.
+
 ## Install in Vivaldi
 
-1. Download the ZIP and matching `.sha256` file from [the 2.1.0 prerelease](https://github.com/AmirInit/ChatArchive-Extension/releases/tag/v2.1.0), or [build from source](#build-and-test). Check the version and revision before installing.
-2. On Linux, run `sha256sum --check chatarchive-2.1.0.zip.sha256` beside the ZIP. Extract the verified package to an empty folder you can keep at a stable path.
+1. Download the ZIP and matching `.sha256` file from [the 2.2.0 prerelease](https://github.com/AmirInit/ChatArchive-Extension/releases/tag/v2.2.0), or [build from source](#build-and-test). Check the version and revision before installing.
+2. On Linux, run `sha256sum --check chatarchive-2.2.0.zip.sha256` beside the ZIP. Extract the verified package to an empty folder you can keep at a stable path.
 3. Open `vivaldi://extensions`, enable **Developer Mode** and select **Load unpacked**. Choose the extracted folder containing `manifest.json`. For a source build, choose `dist/`.
 4. Pin ChatArchive to the toolbar. Check **Quick Archive** in `vivaldi://extensions/shortcuts`. Some profiles leave the suggested shortcut unassigned.
 
@@ -39,8 +41,8 @@ Pick up a project in another assistant, keep a record of technical decisions or 
 
 ## Save your first conversation
 
-1. Open a conversation and choose **ChatArchive → Quick Archive**. Keep the source and review tabs open. You can close the toolbar popup.
-2. Check the first and last messages, their order and the capture status. Edit the title, select messages and add optional tags, a project or notes.
+1. Open a conversation and choose **ChatArchive → Quick Archive**. Leave **Full conversation · selected branch** selected. Keep the source in front while history loads. You can close the toolbar popup.
+2. Open **Capture report & recovery**. Check the first and last messages, their order, the start and branch indicators, and any missing files or document text. Edit the title, select messages and add optional tags, a project or notes.
 3. Review any sensitive information. Redaction changes the prepared copy. The scanner can miss secrets and personal details.
 4. Choose **This device**, select **Markdown + JSON** and download. Your browser may prompt for the second file.
 
@@ -50,6 +52,8 @@ Pick up a project in another assistant, keep a record of technical decisions or 
 | Preserve order, message IDs where available, source and annotations | JSON |
 | Hand off selected turns and your own notes to another assistant | Context Bundle, a local Markdown file |
 | Use an existing workflow | Obsidian Markdown, offline HTML, CSV or print to PDF |
+
+Markdown carries YAML frontmatter. Its readable information section is optional. JSON preserves supported rich block boundaries, per-message timestamps and model IDs, provider and archive titles, file references and date provenance. An unknown source date stays unknown. [Archive contract](docs/archive-format.md)
 
 A Context Bundle quotes the selected turns. It generates no summary and sends nothing to a model. Review the file before sharing it with another service.
 
@@ -68,6 +72,16 @@ A Context Bundle quotes the selected turns. It generates no summary and sends no
 - **Partial** marks an excerpt, a limited capture or a detected gap.
 
 [Provider-specific evidence and limits](docs/provider-support.md)
+
+### If older messages or a prompt are missing
+
+**Full conversation** can use a read-only request to the current site with your signed-in session. ChatGPT's website interfaces are undocumented. To skip those requests, choose **Read page** or **Visible messages** in the toolbar before starting. Page scrolling can still trigger the site's own loading.
+
+1. Check that the message limit in Settings is zero. Compare **First message** and **Last message** with the actual conversation. Verify the full Writing Block, including indentation and final lines. A matching count cannot establish document fidelity.
+2. Expand the missing content and retry from **Capture report & recovery**. A new review leaves the previous result available for comparison. Missing counts remain unknown without independent evidence.
+3. For ChatGPT, another route is **Open ChatGPT export** from the toolbar or review. Request an [official account export](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data) if available, extract the ZIP locally and select the conversations JSON file or part with the target thread open. The extension searches that file on your device for the matching ID. Check the export date and selected branch. Never share the account export.
+
+[History regression](docs/history-recovery.md) · [Writing Blocks](docs/rich-recovery.md) · [Structured requests](docs/structured-research.md)
 
 ### If no messages appear
 
@@ -115,7 +129,7 @@ conversations/
     └── 9171…-unverified.json
 ```
 
-The index keeps an existing archive at its original path when you change the title. Unchanged exports skip the commit. Partial snapshots stay separate from other captures. For providers without a stable ID, changed content can create a new snapshot.
+The index keeps an existing archive at its original path when you change the title. Unchanged exports skip the commit. Partial snapshots stay separate from other captures. A reduced count or loss of previously recorded rich content blocks replacement. For providers without a stable ID, changed content can create a new snapshot.
 
 Keep the index when moving the collection, and store hand edits outside the generated files. Check a downloaded archive folder against its metadata and SHA-256 checksums with `node scripts/verify.mjs /path/to/archive-folder` after installing the development dependencies.
 
@@ -158,6 +172,6 @@ For maintainers, a new annotated version tag at the tip of `main` triggers the [
 
 ## Roadmap and contributions
 
-Priorities include better evidence of missing turns, richer attachment records and safer updates to existing archives. See the [roadmap](docs/roadmap.md) and [engineering backlog](docs/improvement-backlog.md). To help repair a provider, contribute a minimal synthetic example with the expected message order. Read the [contribution guide](CONTRIBUTING.md) first.
+Priorities include live verification of long threads, separate branch archives, safe retrieval of file originals and a change preview. See the [roadmap](docs/roadmap.md) and [engineering backlog](docs/improvement-backlog.md). To help repair a provider, contribute a minimal synthetic example with the expected message order. Read the [contribution guide](CONTRIBUTING.md) first.
 
 ChatArchive is independently maintained under the [MIT license](LICENSE). It builds on [Weiykong/ChatArchive](https://github.com/Weiykong/ChatArchive), originally © 2026 Weiyuan Kong. [Third-party notices](THIRD_PARTY_NOTICES.md) · [Reference audit](docs/reference-audit.md)

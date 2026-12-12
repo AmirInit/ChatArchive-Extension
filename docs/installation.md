@@ -1,6 +1,6 @@
 # Manual installation, updates and rollback
 
-Target a current Chromium-based Vivaldi build. The manifest floor is Chromium 116. The floor is a build target, with no full matrix of historical browser tests. Use only a reviewed source checkout or a trusted [GitHub prerelease](https://github.com/AmirInit/ChatArchive-Extension/releases/tag/v2.1.0) or validated Actions artifact. There are no automated installations or marketplace deployments.
+Target a current Chromium-based Vivaldi build. The manifest floor is Chromium 116. The floor is a build target, with no full matrix of historical browser tests. Use only a reviewed source checkout or a trusted [GitHub prerelease](https://github.com/AmirInit/ChatArchive-Extension/releases/tag/v2.2.0) or validated Actions artifact. There are no automated installations or marketplace deployments.
 
 ## Prepare a directory
 
@@ -9,10 +9,10 @@ From source, use Node 24, npm and Python 3. Run these commands in the repository
 ```sh
 npm ci --ignore-scripts
 npm run package:extension
-(cd artifacts && sha256sum --check chatarchive-2.1.0.zip.sha256)
+(cd artifacts && sha256sum --check chatarchive-2.2.0.zip.sha256)
 ```
 
-The unpacked directory is `dist/`. The ZIP and its checksum are in `artifacts/`. If using a GitHub Actions download, extract the outer artifact first. In the directory containing the inner package and checksum, run `sha256sum --check chatarchive-2.1.0.zip.sha256`. A digest only confirms correspondence with the checksum. Verify the source and revision independently.
+The unpacked directory is `dist/`. The ZIP and its checksum are in `artifacts/`. If using a GitHub Actions download, extract the outer artifact first. In the directory containing the inner package and checksum, run `sha256sum --check chatarchive-2.2.0.zip.sha256`. A digest only confirms correspondence with the checksum. Verify the source and revision independently.
 
 Extract the inner ZIP into an empty, stable directory reserved for the extension. Confirm `manifest.json`, `service-worker.js`, `popup.html`, `workspace.html`, `content.js`, `chunks/` and `assets/` are directly inside. For developers, loading `dist/` directly is convenient. Use a separate stable directory if you intend to switch source branches often.
 
@@ -27,7 +27,7 @@ Extract the inner ZIP into an empty, stable directory reserved for the extension
 
 ## Update safely
 
-**Already loading `dist/` from this checkout?** When a successful build has replaced that directory, finish outstanding reviews and press **Reload** on the existing extension card. Verify 2.1.0. Open the toolbar again on the source tab. If site access expired, refresh that page and try again. Reconnect GitHub only if you use it. A token is intentionally cleared on extension reload. Do not uninstall or add a second copy.
+**Already loading `dist/` from this checkout?** When a successful build has replaced that directory, finish outstanding reviews and press **Reload** on the existing extension card. Verify 2.2.0. Open the toolbar again on the source tab. If site access expired, refresh that page and try again. Reconnect GitHub only if you use it. A token is intentionally cleared on extension reload. Do not uninstall or add a second copy.
 
 For a downloaded ZIP, follow these steps.
 

@@ -4,6 +4,11 @@ Review quarterly or when fixture failures change priorities. Costs are relative 
 
 ## Delivered and differentiated
 
+- Reproduced an unchanged last node and a delayed six-message tail. Prefer a scoped read, validate the ancestry and recover overlapping DOM windows. Direct DOM-only mode lets users skip session requests. A permanent page bridge would increase credential exposure.
+- Added user-initiated offline JSON recovery. A one-shot worker scopes a large export to one exact conversation ID. A whole-account in-memory index would retain unrelated data.
+- Preserve supported editable documents and saved revisions. Record explicit omissions, source dates, model evidence, file references and YAML. Reject reduced coverage on indexed updates. Avoid inferring model history from a picker or conversation dates from download time.
+
+
 - Reproduced the 2.0.0 empty result across four synthetic layout families. Added nested role checks, mixed layouts, scoped Claude state, ChatGPT Project turn markers, stale branch protection and short answer recovery. See [findings](extraction-research.md).
 - Preserve foreground rendering during capture startup. Offer bounded hydration retry, explicit page-only and mounted modes, categorized failures and allowlisted diagnostics. Detect same-document navigation and stop previous captures.
 - Protect incomplete long transcripts from repeated full-window merges. Group selectors and share visibility checks within synchronous batches. Measure time and heap separately.
@@ -24,9 +29,9 @@ Review quarterly or when fixture failures change priorities. Costs are relative 
 | P0 Medium | Explicit gaps, per-provider pagination and provenance evidence, improve long-thread trust | Provider APIs drift, rate limits and virtualized order are difficult | Keep conservative partial/unverified status, require gap and cancellation fixtures |
 | P1 Small | Offer a second extraction method on a successful but suspect preview | Replacing a review can lose local annotations or selection | Open a second review only on request, test interruption and competing captures |
 | P1 Medium | Import user-selected official provider exports offline | Formats change and archives can include many unrelated conversations | Start with one selected chat, bounded parsers and hostile ZIP fixtures. Keep capture independent |
-| P1 Medium | Compare counts, titles, annotations and checksums before update, warn on shorter captures | Reading prior metadata adds latency and requires version handling | Keep local companion notes and rely on Git history until implemented |
+| P1 Medium | Preview changed messages and annotations and compare selected branch endpoints | Reading prior metadata adds latency and requires version handling | Retain the aggregate degradation guard and companion notes |
 | P1 Medium | Key each verified branch by provider lineage and support explicit moves | Branch rebases, stale paths and collisions could orphan files | Separate snapshots and dry-run plans with manual confirmation, never delete an untracked file |
-| P1 Large | Attachment manifest, visible Canvas and artifact versions, resumable bounded fetches | Expiring URLs, private credentials, hostile files and payload growth | Start with missing-file reasons, local packages and digests before GitHub binaries |
+| P1 Large | Verified original attachments, Canvas revision chains and bounded retrieval | Expiring URLs, private credentials, hostile files and payload growth | Keep reference-only manifests and explicit omissions until retrieval can be isolated |
 | P1 Medium | Streaming local JSONL and resumable chunks, reduce peak heap and stalls | Native streaming sinks vary by browser, resumable state may retain secrets | Benchmark workers and explicit temporary storage separately, keep existing caps |
 | P2 Large | Multi-chat selection with per-item retries and optional scoped incremental backups | Enumeration, consent, rate limiting, worker interruption and token lifetime | Start with explicit foreground selection, concurrency one, cancellation and synthetic recovery tests. No schedule by default |
 | P2 Medium | Search across exported files and duplicate recovery after a damaged index | Stale caches and private local copies | Disposable user-selected folder index, prefer ordinary Git search first |

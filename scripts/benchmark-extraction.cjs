@@ -19,14 +19,22 @@ const elapsed = performance.now() - start;
 const heapDelta = process.memoryUsage().heapUsed - begin;
 const serialize = performance.now();
 const json = JSON.stringify(messages);
+const serializationMs = Math.round(performance.now() - serialize);
+const bytes = Buffer.byteLength(json);
+// The DOM, returned messages and serialized data remain reachable. A second
+// collection distinguishes live heap from allocations awaiting collection.
+global.gc?.();
+const heapAfterGC = global.gc ? process.memoryUsage().heapUsed : null;
 console.log({
   node: process.version,
   count,
   actual: messages.length,
   extractionMs: Math.round(elapsed),
-  serializationMs: Math.round(performance.now() - serialize),
-  bytes: Buffer.byteLength(json),
+  serializationMs,
+  bytes,
+  heapBefore: begin,
+  heapAfterGC,
   heapDelta
 });
-if (messages.length !== count) throw Error("Message count mismatch");
+if (json.length === 0 || messages.length !== count) throw Error("Message count mismatch");
 window.close();

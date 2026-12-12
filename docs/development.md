@@ -5,7 +5,7 @@ Use Node 24, npm and Python 3 on Linux. Tests use Node's native TypeScript strip
 ```sh
 npm ci --ignore-scripts
 npm audit --audit-level=high
-npm run check:version -- v2.1.0
+npm run check:version -- v2.2.0
 npm run check:secrets
 npm run lint
 npm run typecheck
@@ -13,7 +13,7 @@ npm test
 npm run package:extension
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.tools/browsers" node_modules/.bin/playwright install --no-remove --no-shell chromium
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.tools/browsers" npm run test:e2e
-(cd artifacts && sha256sum --check chatarchive-2.1.0.zip.sha256)
+(cd artifacts && sha256sum --check chatarchive-2.2.0.zip.sha256)
 node scripts/compatibility-summary.js
 node --expose-gc scripts/benchmark-extraction.cjs 3000
 ```
@@ -35,5 +35,7 @@ The old jsdom and smoke utility tests are kept. New suites cover the provider al
 ## Manual provider acceptance
 
 Use synthetic content in authorized sessions. For each primary provider include a short reply, code indentation, a table, Persian text, a link and a repeated prompt. Compare the transcript with the intended branch. Repeat with a long thread, a stopped generation and a selection. Confirm the first and last turns, ordering, count, source URL, status and absence of unrelated account data. Check failure on navigation, cancellation, reload, offline retry and protected branches. Record browser and extension versions and outcome only. Never commit live artifacts.
+
+Follow the [30-turn Project procedure](history-recovery.md#regression-checks). Compare the saved Writing Block against the exact source, including internal code fences, the final line, changed edits and repeated prompts. Compare creation dates, model fields and omission warnings in Markdown and JSON. Repeat from a selected local JSON export. Never upload an account export.
 
 Start with a short synthetic conversation. Test a ChatGPT Project separately. Choose Quick Archive from the toolbar, check both roles and edit the title. Compare downloaded Markdown and JSON. Repeat after switching chats in the same tab, after returning from a background tab and after Reload. Try one long thread with a regenerated reply. If capture is empty, check **Back to source**, then **Read page**, then **Visible messages** if needed. Verify the last option says partial. Review the allowlisted diagnostic report before sharing. Never include a screenshot of a real conversation, a URL, page HTML or developer console logs.

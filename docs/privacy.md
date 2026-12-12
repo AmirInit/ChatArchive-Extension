@@ -4,7 +4,8 @@ ChatArchive has no developer-operated backend, tracking, ads, scheduled uploads 
 
 | Operation | Data and destination | Retention |
 | --- | --- | --- |
-| Read a conversation | The injected script reads the page, including visible text and embedded state. Claude and DeepSeek can make same-origin requests using the current provider session. Scrolling can trigger the site's own loading. | Source document and extension workspace memory. Close the workspace to discard an unsaved review. |
+| Read a conversation | The injected script reads the page, including visible text and embedded state. ChatGPT, Claude and DeepSeek can make same-origin requests using the current provider session. Scrolling can trigger the site's own loading. | Source document and extension workspace memory. Close the workspace to discard an unsaved review. |
+| Open ChatGPT export | A temporary worker parses a user-selected conversations JSON file locally, including unrelated records while searching for the current thread. | Only matching transcript fields enter review. No upload or file retention. Keep the original account export private. |
 | Review | Parsed turns, titles, annotations and findings stay in the review page. Search and checks run locally. | No transcript database or pending upload queue. Browser process memory, session restoration and OS swap are outside extension control. |
 | Local export | Your chosen download directory, clipboard or browser print dialog receives the result. The clipboard shortcut copies without the review screen. | You control files. Clipboard managers, print queues, downloads and synchronized folders may keep copies. |
 | GitHub connect and browse | A trusted extension page sends the scoped token and repository requests directly to api.github.com. The API sees the client IP and requested data. | Token in trusted session storage. Disconnect or restart to clear. Revoke separately on GitHub. |
@@ -13,6 +14,8 @@ ChatArchive has no developer-operated backend, tracking, ads, scheduled uploads 
 | Browser preferences | Non-secret alias, template, theme, formats, limits, repository profiles, branch suggestions, paths, favorites, recent folders and up to 20 commit links and dates. | Local extension storage. Clear history explicitly. Forget removes the selected profile and disconnects its repository. No sync storage. |
 
 Use an unrelated account alias, never a password or email. An alias hash can be guessed. The folder and commit message can reveal a title. Changing the title does not remove the original title from metadata or change an existing path. Private Git hosting is not end-to-end encryption. The optional GitHub API permission can remain after disconnect. Remove it in browser settings if desired.
+
+Full conversation on ChatGPT can read the website session and use its transient authorization value to request the selected thread on the same origin. This also applies to the automatic clipboard shortcut. Choose Read page or Visible messages in the toolbar for DOM-only capture. [Exact request boundaries](structured-research.md)
 
 Source URLs lose their query and fragment. DOM link targets omit credentials, queries and fragments. Text cleaning removes recognized sensitive URL components. Scanning is heuristic and can miss secrets, miss personal data or flag harmless code. Local unredacted copies may contain credentials. Credential redaction is opt-in and does not change the page or a previous download. GitHub publishing blocks remaining recognized patterns. Inspect the result, metadata and path, including any identifiers in the URL path.
 

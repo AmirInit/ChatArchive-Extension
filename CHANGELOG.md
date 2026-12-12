@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0 · Prerelease · 2026-12-12
+
+- Request the selected ChatGPT thread, reconcile its branch with mounted turns, revisit overlapping page windows and support an offline JSON export as a recovery path.
+- Recover supported Writing Blocks and embedded documents. Report unsupported content and file references separately from history coverage.
+- Add source dates, model observations, YAML, coverage metadata, on-page progress and a capture report with first and last turn navigation.
+- Check existing metadata before GitHub updates. Retain v1 identities and validation for older archives.
+- Authenticated provider verification remains open. See [release notes](docs/releases/2.2.0.md).
+
 ## 2.1.0 · Prerelease · 2026-12-12
 
 - Recover turns on newer ChatGPT Project, Claude, Gemini and Perplexity layouts. Check for hidden branches, stale state, repeated windows with gaps and short answers.

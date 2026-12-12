@@ -2,6 +2,24 @@
 
 Measured with synthetic data on Linux, 2026-12-12. These measurements cover different workloads. Do not extrapolate them to a signed-in session or 3,000 real open tabs.
 
+## 2.2.0 history and memory investigation
+
+On Linux with Node 26.15.0, alternate three fresh processes per revision with the same dependencies. Run the **2.2** script from each worktree using `node --expose-gc /absolute/path/to/2.2/scripts/benchmark-extraction.cjs 3000`. The project is resolved from the working directory. Revisions were `3629a6f`, `v2.1.0` and the 2.2.0 candidate. Each returned 3,000 rows and 3,280,891 serialized bytes. Medians follow.
+
+| Same jsdom workload | 2.0.0 | 2.1.0 | 2.2.0 |
+| --- | ---: | ---: | ---: |
+| Synchronous extraction | 366 ms | 292 ms | 295 ms |
+| JSON serialization | 3 ms | 3 ms | 3 ms |
+| Initial heap after fixture setup and GC | 155,993,792 B | 156,033,200 B | 156,088,920 B |
+| Heap delta before serialization | +28,314,272 B | +39,829,120 B | +34,982,112 B |
+| Absolute heap after serialization and a second GC | 80,994,128 B | 78,995,216 B | 78,957,120 B |
+
+The second collection runs while the fixture, rows and serialized string are still reachable. It can reclaim allocations from fixture construction as well as extraction. The larger pre-serialization delta in 2.1 did not correspond to a larger post-collection heap. Selector matching, wrapper classification and intermediate text operations allocate short-lived objects. This experiment cannot attribute the increase to a single allocation site or establish peak memory. The new scanner creates per-window anchors only during scroll recovery, shares visibility checks within a batch and skips unchanged windows via scoped observation. Its pre-serialization delta fell 12.2% from 2.1, remaining above 2.0.
+
+In another three alternating runs with built Chromium packages, `npm run test:e2e -- -g '3,000-message DOM'` measured **897 ms** (897, 839, 908) for 2.1 and **2,410 ms** (3,445, 2,351, 2,410) for 2.2 from Quick Archive to observed count. The DOM fallback now waits for older history, samples overlapping positions and validates each transfer. This costs about 1.5 s at the median on an already mounted page. The earlier shortcut lost history. Optimize the wait only with independent start evidence. The test blocks external network access and measures no live provider response time.
+
+A mocked scoped ChatGPT detail capture made two GETs, one session and one detail. A selected local export required no provider requests. The [request budgets](structured-research.md) cap pagination. There are no new idle jobs. The 18-file build totals 193,538 bytes including the 86,507-byte content bundle and single-use local reader. The uncompressed ZIP is 195,542 bytes.
+
 ## 2.1.0 compared with 2.0.0
 
 Three alternating runs per revision on Linux with Node 26.15.0 and the same installed dependencies. Use `git archive 3629a6f` for 2.0.0 in a separate temporary directory, install the pinned dependencies and build both revisions. Alternate the benchmark below and `npm run test:e2e -- -g '3,000-message DOM'` in the two checkouts. Each run starts a new process. Values below are medians, with individual timings in parentheses.

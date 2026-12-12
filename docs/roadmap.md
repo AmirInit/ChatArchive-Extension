@@ -2,13 +2,13 @@
 
 The release target is an independently maintained manual Vivaldi installation. No marketplace workflows are planned. Gate each milestone on the [handoff](project-status.md) and [engineering backlog](improvement-backlog.md).
 
-## 2.1 prerelease
+## 2.2 prerelease
 
 Validate the four primary providers in authorized sessions using synthetic conversations. Exercise an actual private test branch and the optional permission prompt. Record Vivaldi install, shortcuts, update and rollback results. Fix provider drift and security issues before stable promotion. Maintain local download as a complete fallback.
 
 ## Next archival increment
 
-Add fixtures for missed pagination, stale state, selected branches and missing files. Expose stronger evidence for capture status. Prioritize a specific branch key, optional attachment manifest, an archive comparison preview and explicit move transactions. Measure memory before attempting multi-chat queues or background scheduling.
+Use new sanitized reports to test delayed pagination, account-specific payloads and changes to document surfaces. Prioritize a specific branch key, optional attachment manifest, an archive comparison preview and explicit move transactions. Measure memory before attempting multi-chat queues or background scheduling.
 
 ## Knowledge portability
 
